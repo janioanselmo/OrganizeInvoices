@@ -18,7 +18,8 @@ O script lê PDFs de notas fiscais, extrai texto com `pdfplumber`, identifica da
 - Leitura em lote de PDFs.
 - Extração heurística de data, número, emitente e CNPJ.
 - **Validação do dígito verificador** do CNPJ.
-- **Dedupe por MD5**: rodar 2× com a mesma entrada não duplica arquivos.
+- **Dedupe por MD5** em toda a pasta `Organizadas/`: rodar 2× com a mesma entrada não duplica arquivos.
+- Nome do emitente tirado do canhoto, dos rótulos ou da vizinhança do CNPJ; o quadro do destinatário é ignorado.
 - **Nada é sobrescrito**: se o nome de destino já for de outra nota, a nova recebe um sufixo (`-2`, `-3`...) e o relatório avisa.
 - Número da nota conferido com a chave de acesso (44 dígitos), quando ela aparece no texto.
 - Data sem rótulo de emissão é tratada como palpite: a nota é organizada, mas sai como `REVISAR`.
@@ -26,7 +27,7 @@ O script lê PDFs de notas fiscais, extrai texto com `pdfplumber`, identifica da
 - Renomeação cronológica.
 - Relatório `.xlsx` por execução, com os anteriores preservados; **fallback automático** se o arquivo estiver aberto no Excel.
 - **Append** no log de erros (preserva histórico entre execuções).
-- CLI com `argparse` (`--base`, `--input`, `--output`, `--report`, `--verbose`).
+- CLI com `argparse` (`--base`, `--input`, `--output`, `--report`, `--recursive`, `--verbose`).
 - Empacotamento com PyInstaller.
 
 ### Estrutura padrão
@@ -67,7 +68,10 @@ python OrganizeInvoices.py --input "C:\Downloads\NFs" --output "D:\Arquivo\NFs"
 | `--input PATH` | Sobrescreve a pasta de entrada. |
 | `--output PATH` | Sobrescreve a pasta de saída. |
 | `--report PATH` | Sobrescreve a pasta de relatórios. |
+| `--recursive` `-r` | Lê também as subpastas da entrada. |
 | `--verbose` `-v` | Mostra mensagem detalhada por arquivo. |
+
+O código de saída é 0 quando todas as notas foram processadas e 1 quando alguma deu `ERRO`.
 
 ### Saídas geradas
 
@@ -90,11 +94,11 @@ O executável é gerado em `dist/`.
 ### Testes
 
 ```powershell
-pip install pytest
+pip install pytest reportlab
 pytest
 ```
 
-Os testes em `tests/test_parsers.py` cobrem os parsers de data, CNPJ, número e a sanitização de nomes; os de `tests/test_organize.py`, a cópia dos arquivos e o relatório.
+Os testes em `tests/test_parsers.py` cobrem os parsers de data, CNPJ, número, emitente e a sanitização de nomes; os de `tests/test_organize.py`, a cópia dos arquivos e o relatório.
 
 ### Observações técnicas
 
@@ -121,7 +125,8 @@ The script reads invoice PDFs, extracts text with `pdfplumber`, identifies the i
 - Batch PDF reading.
 - Heuristic extraction of date, number, issuer and CNPJ.
 - **CNPJ check digit validation**.
-- **MD5-based deduplication**: running twice on the same input doesn't duplicate files.
+- **MD5-based deduplication** across the whole `Organizadas/` folder: running twice on the same input doesn't duplicate files.
+- Issuer name taken from the receipt stub, the labels or the text around the CNPJ; the recipient block is ignored.
 - **Nothing is overwritten**: if the target name already belongs to another invoice, the new one gets a suffix (`-2`, `-3`...) and the report says so.
 - Invoice number checked against the 44-digit access key when it is present in the text.
 - A date without an issue-date label is treated as a guess: the invoice is filed, but flagged `REVISAR`.
@@ -129,7 +134,7 @@ The script reads invoice PDFs, extracts text with `pdfplumber`, identifies the i
 - Chronological renaming.
 - One `.xlsx` report per run, with previous ones preserved; **automatic fallback** if the file is open in Excel.
 - **Appends** to the error log (preserves history across runs).
-- `argparse` CLI (`--base`, `--input`, `--output`, `--report`, `--verbose`).
+- `argparse` CLI (`--base`, `--input`, `--output`, `--report`, `--recursive`, `--verbose`).
 - PyInstaller packaging.
 
 ### Default structure
@@ -170,7 +175,10 @@ python OrganizeInvoices.py --input "C:\Downloads\NFs" --output "D:\Arquivo\NFs"
 | `--input PATH` | Override the input folder. |
 | `--output PATH` | Override the output folder. |
 | `--report PATH` | Override the report folder. |
+| `--recursive` `-r` | Also read the input subfolders. |
 | `--verbose` `-v` | Print per-file detail. |
+
+The exit code is 0 when every invoice was processed and 1 when any ended in `ERRO`.
 
 ### Generated outputs
 
@@ -193,11 +201,11 @@ The executable is produced in `dist/`.
 ### Tests
 
 ```powershell
-pip install pytest
+pip install pytest reportlab
 pytest
 ```
 
-Tests in `tests/test_parsers.py` cover the date, CNPJ and invoice-number parsers plus filename sanitization; `tests/test_organize.py` covers file copying and the report.
+Tests in `tests/test_parsers.py` cover the date, CNPJ, invoice-number and issuer parsers plus filename sanitization; `tests/test_organize.py` covers file copying and the report.
 
 ### Technical notes
 

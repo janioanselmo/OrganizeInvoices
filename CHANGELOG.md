@@ -14,12 +14,24 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 - **Corrigido**: data sem rótulo de emissão saía como `OK`; agora sai como `REVISAR`. A data na linha abaixo do cabeçalho "DATA DA EMISSÃO" do DANFE passa a ser reconhecida.
 - **Corrigido**: número da nota tirado do endereço, do ano ou da palavra seguinte ao rótulo. `Nº.` com ponto é aceito, e a chave de acesso válida prevalece sobre um número diferente dela.
 - **Corrigido**: o relatório da execução anterior era apagado; agora é renomeado com data e hora.
+- **Corrigido**: o cabeçalho do quadro do destinatário ("NOME / RAZÃO SOCIAL CNPJ / CPF DATA DA EMISSÃO") virava nome do emitente. O quadro do destinatário (ou tomador) é ignorado, e o nome passa a vir do canhoto ("Recebemos de..."), dos rótulos ou da vizinhança do CNPJ. Rótulos vizinhos (CNPJ, DANFE, inscrição) são cortados do nome.
+- **Corrigido**: o CNPJ do relatório é o da chave de acesso, quando houver; antes podia ser o do destinatário.
+- **Corrigido**: emitente começado por `=` virava fórmula no Excel, e caracteres de controle do PDF impediam gravar o relatório.
+- **Alterado**: duplicado é procurado em toda a pasta `Organizadas`. Se a cópia antiga estiver em outra pasta, a nota sai como `REVISAR`. Cada arquivo é lido no máximo uma vez por execução.
+- **Alterado**: o programa termina com código 1 quando alguma nota dá `ERRO`.
+- **Novo**: opção `--recursive`, para ler também as subpastas da entrada; sem ela, um aviso informa quantos PDFs ficaram de fora.
 
 ### 🇺🇸 English
 - **Fixed**: an invoice could be overwritten by another with the same target name (e.g. `SEM_DATA_NF_SEM_NUMERO_SEM_EMITENTE_001.pdf` in different runs). The new one now gets a suffix, and the copy goes to a temporary file that is renamed only when complete.
 - **Fixed**: a date without an issue-date label was reported as `OK`; it is now `REVISAR`. The date on the line below the DANFE "DATA DA EMISSÃO" header is now recognized.
 - **Fixed**: invoice number taken from the address, the year or the word after the label. `Nº.` with a dot is accepted, and a valid access key wins over a number that differs from it.
 - **Fixed**: the previous run's report was erased; it is now renamed with date and time.
+- **Fixed**: the header of the recipient block ("NOME / RAZÃO SOCIAL CNPJ / CPF DATA DA EMISSÃO") became the issuer name. The recipient block is ignored, and the name now comes from the receipt stub ("Recebemos de..."), the labels or the text around the CNPJ. Neighboring labels (CNPJ, DANFE, registration) are cut from the name.
+- **Fixed**: the CNPJ in the report comes from the access key when there is one; it could be the recipient's before.
+- **Fixed**: an issuer starting with `=` became an Excel formula, and control characters from the PDF prevented the report from being saved.
+- **Changed**: duplicates are searched in the whole `Organizadas` folder. If the older copy is in another folder, the invoice is flagged `REVISAR`. Each file is read at most once per run.
+- **Changed**: the program exits with code 1 when any invoice ends in `ERRO`.
+- **New**: `--recursive` option, which also reads the input subfolders; without it, a notice tells how many PDFs were left out.
 
 ---
 

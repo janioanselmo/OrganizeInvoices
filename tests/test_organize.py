@@ -2,6 +2,7 @@
 
 import shutil
 
+import openpyxl
 import pandas as pd
 import pytest
 
@@ -19,13 +20,13 @@ def paths(tmp_path, monkeypatch):
     return paths
 
 
-def run(paths, **files):
+def run(paths, exit_code=0, **files):
     """Fill Entrada with ``files`` (as if the user had emptied it) and run."""
     shutil.rmtree(paths.input_dir)
     paths.input_dir.mkdir()
     for name, text in files.items():
         (paths.input_dir / f"{name}.pdf").write_text(text, encoding="utf-8")
-    assert app.main(["--base", str(paths.base)]) == 0
+    assert app.main(["--base", str(paths.base)]) == exit_code
 
 
 def organized(paths):
@@ -54,7 +55,7 @@ def test_failed_copy_leaves_nothing_behind(paths, monkeypatch):
         raise OSError("disco cheio")
 
     monkeypatch.setattr(app.shutil, "copy2", broken_copy)
-    run(paths, a="nota")
+    run(paths, exit_code=1, a="nota")
     assert organized(paths) == []
     assert pd.read_excel(paths.excel_report)["status"][0] == "ERRO"
 
@@ -89,3 +90,88 @@ def test_report_open_in_excel_is_left_alone(paths, monkeypatch):
     run(paths, fev="nota de fev")
     assert pd.read_excel(paths.excel_report)["arquivo_original"][0] == "jan.pdf"
     assert len(list(paths.report_dir.glob("*.xlsx"))) == 2
+
+
+def test_copy_with_dedupe(tmp_path):
+    src = tmp_path / "src.pdf"
+    src.write_text("AAAA")
+    dst = tmp_path / "out" / "n.pdf"
+    assert app.copy_with_dedupe(src, dst) == (dst, True)
+    assert app.copy_with_dedupe(src, dst.with_name("other.pdf")) == (dst, False)
+    src.write_text("BBBB")  # same size and name, other content
+    assert app.copy_with_dedupe(src, dst) == (dst.with_name("n-2.pdf"), True)
+    assert sorted(p.read_text() for p in dst.parent.iterdir()) == ["AAAA", "BBBB"]
+
+
+def test_duplicate_in_another_folder_is_found_and_flagged(paths):
+    old = paths.output_dir / "2024" / "2024-05" / "errada.pdf"
+    old.parent.mkdir(parents=True)
+    old.write_text("Emissão: 15/03/2024", encoding="utf-8")
+    run(paths, a="Emissão: 15/03/2024")
+    assert len(organized(paths)) == 1
+    row = pd.read_excel(paths.excel_report).iloc[0]
+    assert row["status"] == "REVISAR"
+    assert "2024-05" in row["mensagem"] and "2024-03" in row["mensagem"]
+
+
+def test_each_stored_file_is_hashed_at_most_once(paths, monkeypatch):
+    texts = {f"n{i:02d}": f"Emissão: 15/03/2024 nota {i:02d}" for i in range(20)}
+    run(paths, **texts)
+    calls = []
+    real = app.file_md5
+    monkeypatch.setattr(app, "file_md5", lambda p: calls.append(p) or real(p))
+    run(paths, **texts)
+    assert len(organized(paths)) == 20
+    assert len(calls) == 40  # before: 20 for the entries + 20 per entry
+
+
+def test_subfolders_only_when_asked(paths, capsys):
+    sub = paths.input_dir / "marco"
+    sub.mkdir()
+    (sub / "a.PDF").write_text("Emissão: 15/03/2024", encoding="utf-8")
+    assert app.main(["--base", str(paths.base)]) == 0
+    assert "--recursive" in capsys.readouterr().out
+    assert organized(paths) == []
+    assert app.main(["--base", str(paths.base), "--recursive"]) == 0
+    assert len(organized(paths)) == 1
+
+
+def test_output_inside_input_is_not_read(paths):
+    args = ["--input", str(paths.base), "--output", str(paths.output_dir),
+            "--report", str(paths.report_dir), "--recursive"]
+    (paths.input_dir / "a.pdf").write_text("Emissão: 15/03/2024", encoding="utf-8")
+    app.main(args)
+    app.main(args)
+    assert len(pd.read_excel(paths.excel_report)) == 1
+
+
+def test_text_starting_with_equals_is_not_a_formula(paths):
+    run(paths, a='Emitente: =HYPERLINK("http://x") \x02LTDA\nEmissão: 15/03/2024')
+    sheet = openpyxl.load_workbook(paths.excel_report).active
+    cell = next(c for c in sheet[2] if str(c.value).startswith("="))
+    assert cell.data_type == "s"
+    assert cell.value == '=HYPERLINK("http://x") LTDA'
+
+
+def test_real_pdf_reading(tmp_path):
+    """Synthetic DANFE-like PDF, read by pdfplumber."""
+    canvas = pytest.importorskip("reportlab.pdfgen.canvas")
+    base = app.Paths.from_base(tmp_path)
+    app.ensure_directories(base)
+    pdf = canvas.Canvas(str(base.input_dir / "danfe.pdf"))
+    for i, line in enumerate([
+        "IDENTIFICAÇÃO DO EMITENTE",
+        "FORNECEDOR FICTÍCIO LTDA",
+        "NF-e Nº. 000.123.456 SÉRIE 1",
+        "INSCRIÇÃO ESTADUAL CNPJ",
+        "123456789 11.222.333/0001-81",
+        "DESTINATÁRIO / REMETENTE",
+        "NOME / RAZÃO SOCIAL CNPJ / CPF DATA DA EMISSÃO",
+        "CLIENTE FICTÍCIO SA 11.444.777/0001-61 15/03/2024",
+    ]):
+        pdf.drawString(40, 800 - 20 * i, line)
+    pdf.save()
+    assert app.main(["--base", str(tmp_path)]) == 0
+    row = pd.read_excel(base.excel_report).iloc[0]
+    assert (row["emitente"], row["cnpj"]) == ("FORNECEDOR FICTÍCIO LTDA", "11.222.333/0001-81")
+    assert (row["status"], row["data_emissao"]) == ("OK", "2024-03-15")

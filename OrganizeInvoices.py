@@ -17,7 +17,9 @@ Funcionalidades:
 
 Uso:
     python OrganizeInvoices.py [--base PATH] [--input PATH] [--output PATH]
-                               [--report PATH] [--verbose]
+                               [--report PATH] [--recursive] [--verbose]
+
+Código de saída: 0 se todas as notas foram processadas, 1 se alguma deu ERRO.
 
 Estrutura padrão (relativa ao script ou a ``--base``):
     Notas/
@@ -41,6 +43,7 @@ from typing import Optional
 
 import pandas as pd
 import pdfplumber
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 from parsers import (
     build_new_filename,
@@ -162,38 +165,76 @@ def move_without_overwrite(src: Path, dst: Path) -> Path:
         candidate = dst.with_name(f"{dst.stem}-{attempt}{dst.suffix}")
 
 
-def copy_with_dedupe(src: Path, dst: Path) -> tuple[Path, bool]:
+class ContentIndex:
+    """Acha, em toda a pasta de saída, um arquivo com o mesmo conteúdo.
+
+    Agrupa por tamanho e só calcula o MD5 quando o tamanho coincide; cada
+    arquivo é lido no máximo uma vez por execução.
+    """
+
+    def __init__(self, folder: Path) -> None:
+        self._by_size: dict[int, list[Path]] = {}
+        self._hashes: dict[Path, str] = {}
+        if folder.exists():
+            for path in sorted(folder.rglob("*")):
+                if path.is_file() and PARTIAL_MARK not in path.suffixes:
+                    self.add(path)
+
+    def add(self, path: Path) -> None:
+        self._by_size.setdefault(path.stat().st_size, []).append(path)
+
+    def _md5(self, path: Path) -> str:
+        if path not in self._hashes:
+            self._hashes[path] = file_md5(path)
+        return self._hashes[path]
+
+    def find(self, src: Path, preferred_dir: Path) -> Optional[Path]:
+        """Cópia de ``src`` já guardada, de preferência em ``preferred_dir``."""
+        candidates = self._by_size.get(src.stat().st_size, [])
+        if not candidates:
+            return None
+        src_hash = file_md5(src)
+        same = [p for p in candidates if p.exists() and self._md5(p) == src_hash]
+        return min(same, key=lambda p: p.parent != preferred_dir, default=None)
+
+
+def copy_with_dedupe(
+    src: Path, dst: Path, index: Optional[ContentIndex] = None
+) -> tuple[Path, bool]:
     """Copia ``src`` para ``dst``, evitando duplicar conteúdo já presente.
 
-    Retorna ``(caminho_final, novo)``. Se um arquivo com o mesmo MD5 já
-    existir no diretório de destino, devolve o caminho dele e ``novo=False``
-    em vez de criar uma cópia extra. Isso evita inchaço quando o operador
-    roda o script duas vezes com os mesmos PDFs na ``Entrada``.
+    Retorna ``(caminho_final, novo)``. Se um arquivo com o mesmo conteúdo já
+    existir no ``index`` (por padrão, só o diretório de destino), devolve o
+    caminho dele e ``novo=False`` em vez de criar uma cópia extra. Isso evita
+    inchaço quando o operador roda o script duas vezes com os mesmos PDFs na
+    ``Entrada``.
 
     Se o nome de destino já for de outra nota, a cópia recebe um sufixo; nada
     é sobrescrito. A cópia é feita em arquivo temporário e só depois renomeada,
     para uma falha no meio não deixar um PDF incompleto com nome definitivo.
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
-    src_hash = file_md5(src)
-    if dst.parent.exists():
-        for existing in dst.parent.iterdir():
-            if PARTIAL_MARK in existing.suffixes:
-                continue
-            if existing.is_file() and file_md5(existing) == src_hash:
-                return existing, False
+    if index is None:
+        index = ContentIndex(dst.parent)
+    existing = index.find(src, dst.parent)
+    if existing:
+        return existing, False
     partial = dst.with_name(f"{dst.stem}.{os.getpid()}{PARTIAL_MARK}{dst.suffix}")
     try:
         shutil.copy2(src, partial)
-        return move_without_overwrite(partial, dst), True
+        final_path = move_without_overwrite(partial, dst)
     finally:
         partial.unlink(missing_ok=True)
+    index.add(final_path)
+    return final_path, True
 
 
 # =========================
 # PROCESSAMENTO DE UM PDF
 # =========================
-def process_pdf(pdf_path: Path, sequence: int, paths: Paths) -> NotaFiscalInfo:
+def process_pdf(
+    pdf_path: Path, sequence: int, paths: Paths, index: Optional[ContentIndex] = None
+) -> NotaFiscalInfo:
     """Processa um único PDF — extrai dados, copia e registra resultado."""
     try:
         text = extract_text_from_pdf(pdf_path)
@@ -234,9 +275,18 @@ def process_pdf(pdf_path: Path, sequence: int, paths: Paths) -> NotaFiscalInfo:
             sequence=sequence,
         )
 
-        final_path, is_new = copy_with_dedupe(pdf_path, year_month_folder / new_filename)
+        final_path, is_new = copy_with_dedupe(
+            pdf_path, year_month_folder / new_filename, index
+        )
+        other_folder = not is_new and final_path.parent != year_month_folder
 
-        if not is_new:
+        if other_folder:
+            mensagem = (
+                f"Já organizada em outra pasta ({final_path.parent.name}) como "
+                f"{final_path.name}; a leitura atual indica {year_month_folder.name}. "
+                "Cópia não criada; confira a pasta."
+            )
+        elif not is_new:
             mensagem = f"Duplicado de {final_path.name}; cópia não criada."
         elif final_path.name != new_filename:
             mensagem = (
@@ -246,7 +296,9 @@ def process_pdf(pdf_path: Path, sequence: int, paths: Paths) -> NotaFiscalInfo:
         else:
             mensagem = ""
 
-        if data_confirmada:
+        if data_confirmada and other_folder:
+            status = "REVISAR"
+        elif data_confirmada:
             status = "OK"
             mensagem = mensagem or "Arquivo processado com sucesso."
         elif data_emissao:
@@ -288,7 +340,7 @@ def process_pdf(pdf_path: Path, sequence: int, paths: Paths) -> NotaFiscalInfo:
 # RELATÓRIOS
 # =========================
 def _records_from_items(items: list[NotaFiscalInfo]) -> list[dict]:
-    return [
+    records = [
         {
             "arquivo_original": item.arquivo_original,
             "caminho_original": item.caminho_original,
@@ -304,6 +356,14 @@ def _records_from_items(items: list[NotaFiscalInfo]) -> list[dict]:
             "pasta_destino": item.pasta_destino,
         }
         for item in items
+    ]
+    # Caracteres de controle vindos do PDF fariam o openpyxl recusar a planilha.
+    return [
+        {
+            key: ILLEGAL_CHARACTERS_RE.sub("", value) if isinstance(value, str) else value
+            for key, value in record.items()
+        }
+        for record in records
     ]
 
 
@@ -330,6 +390,11 @@ def generate_excel_report(items: list[NotaFiscalInfo], paths: Paths) -> Path:
     partial = target.with_name(f"{target.stem}{PARTIAL_MARK}{target.suffix}")
     with pd.ExcelWriter(partial, engine="openpyxl") as writer:
         df.to_excel(writer, index=False, sheet_name="NotasOrganizadas")
+        # Texto tirado do PDF que começa com "=" fica como texto, não fórmula.
+        for row in writer.sheets["NotasOrganizadas"].iter_rows():
+            for cell in row:
+                if cell.data_type == "f":
+                    cell.data_type = "s"
 
     try:
         if target.exists():
@@ -388,6 +453,9 @@ def _parse_args(argv: Optional[list[str]] = None) -> argparse.Namespace:
     parser.add_argument("--input", type=Path, default=None, help="Sobrescreve a pasta de entrada.")
     parser.add_argument("--output", type=Path, default=None, help="Sobrescreve a pasta de saída.")
     parser.add_argument("--report", type=Path, default=None, help="Sobrescreve a pasta de relatórios.")
+    parser.add_argument(
+        "--recursive", "-r", action="store_true", help="Lê também as subpastas da entrada."
+    )
     parser.add_argument("--verbose", "-v", action="store_true", help="Mostra detalhes por arquivo.")
     return parser.parse_args(argv)
 
@@ -407,12 +475,32 @@ def _paths_from_args(args: argparse.Namespace) -> Paths:
     return paths
 
 
+def find_pdfs(paths: Paths) -> tuple[list[Path], list[Path]]:
+    """PDFs da entrada: ``(no primeiro nível, em subpastas)``.
+
+    As pastas de saída e de relatórios nunca são lidas, mesmo dentro da entrada.
+    """
+    top, nested = [], []
+    for path in sorted(paths.input_dir.rglob("*")):
+        if path.suffix.lower() != ".pdf" or not path.is_file():
+            continue
+        if path.parent == paths.input_dir:
+            top.append(path)
+        elif not {paths.output_dir, paths.report_dir} & set(path.parents):
+            nested.append(path)
+    return top, nested
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     paths = _paths_from_args(args)
     ensure_directories(paths)
 
-    pdf_files = sorted(paths.input_dir.glob("*.pdf"))
+    pdf_files, nested = find_pdfs(paths)
+    if args.recursive:
+        pdf_files += nested
+    elif nested:
+        print(f"Aviso: {len(nested)} PDF(s) em subpastas não serão lidos; use --recursive.")
 
     if not pdf_files:
         print(f"Nenhum PDF encontrado em: {paths.input_dir}")
@@ -423,9 +511,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"Pasta base: {paths.base}")
     print("Processando...\n")
 
+    index = ContentIndex(paths.output_dir)
     results: list[NotaFiscalInfo] = []
     for idx, pdf_file in enumerate(pdf_files, start=1):
-        result = process_pdf(pdf_file, sequence=idx, paths=paths)
+        result = process_pdf(pdf_file, sequence=idx, paths=paths, index=index)
         results.append(result)
         if args.verbose:
             print(f"[{idx:03d}/{len(pdf_files):03d}] {pdf_file.name} -> {result.status} | {result.mensagem}")
@@ -445,7 +534,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     print(f"ERRO:    {total_error}")
     print(f"Relatório Excel: {excel_path}")
     print(f"Log:             {paths.error_log}")
-    return 0
+    return 1 if total_error else 0
 
 
 if __name__ == "__main__":
