@@ -91,7 +91,7 @@ def parse_date(date_str: str) -> Optional[datetime]:
 
 
 # Cabeçalho de tabela do DANFE: o rótulo fica em uma linha e o valor na seguinte.
-_EMISSION_HEADER_RE = re.compile(r"data\s+d[ae]\s+emiss[aã]o", re.IGNORECASE)
+_EMISSION_HEADER_RE = re.compile(r"data\s+(?:d[ae]\s+)?emiss[aã]o", re.IGNORECASE)
 _OTHER_DATE_LABEL_RE = re.compile(
     r"vencimento|pagamento|validade|impress[aã]o|recebimento|sa[ií]da|entrada",
     re.IGNORECASE,
@@ -104,12 +104,20 @@ def _date_below_header(text: str) -> Optional[datetime]:
     """Data na linha logo abaixo do cabeçalho "DATA DA EMISSÃO" (DANFE).
 
     Só vale quando não há dúvida: o cabeçalho não traz outro rótulo de data e a
-    linha de baixo tem uma única data.
+    linha de baixo tem uma única data. O cabeçalho pode ocupar duas linhas: uma
+    linha sem números e sem outro rótulo de data entre os dois é pulada.
     """
     lines = [line.strip() for line in text.splitlines() if line.strip()]
-    for header, below in zip(lines, lines[1:]):
+    for index, header in enumerate(lines[:-1]):
         if not _EMISSION_HEADER_RE.search(header) or _OTHER_DATE_LABEL_RE.search(header):
             continue
+        below = lines[index + 1]
+        if (
+            index + 2 < len(lines)
+            and not re.search(r"\d", below)
+            and not _OTHER_DATE_LABEL_RE.search(below)
+        ):
+            below = lines[index + 2]
         found = re.findall(_ISOLATED_DATE_RE, below)
         if len(found) == 1:
             parsed = parse_date(found[0])
@@ -129,6 +137,11 @@ def extract_date_with_confidence(text: str) -> tuple[Optional[datetime], bool]:
        evita tratar vencimento como emissão. A data devolvida é só um palpite:
        ``(data, False)``, e a nota precisa de revisão.
     """
+    if is_national_nfse(text):
+        issued = _nfse_date(text)
+        if issued:
+            return issued, True
+
     normalized = " ".join(text.split())
 
     priority_patterns = [
@@ -165,6 +178,63 @@ def extract_date_with_confidence(text: str) -> tuple[Optional[datetime], bool]:
 def extract_date(text: str) -> Optional[datetime]:
     """Só a data de ``extract_date_with_confidence``."""
     return extract_date_with_confidence(text)[0]
+
+
+# =========================
+# NFS-e NACIONAL (DANFSe)
+# =========================
+_NFSE_KEY_RE = re.compile(r"(?<!\d)\d{50}(?!\d)")
+_NFSE_VALUES_RE = re.compile(rf"^(\d{{1,13}})\s+{_DATE_RE}\s+{_DATE_RE}\s*\d{{2}}:\d{{2}}")
+_NFSE_CITY_RE = re.compile(r"munic[ií]pio\s*(?:de|:)\s*(.+?)\s*[-/]\s*[A-Z]{2}\b", re.IGNORECASE)
+
+
+def _nfse_key(text: str) -> Optional[str]:
+    """Chave de acesso válida (50 dígitos) da NFS-e nacional.
+
+    Posições: município (7), ambiente (1), tipo de inscrição (1), inscrição do
+    prestador (14), número (13), ano e mês (4), código (9) e dígito verificador.
+    """
+    for match in _NFSE_KEY_RE.finditer(text):
+        key = match.group(0)
+        weights = [2 + i % 8 for i in range(49)]
+        rest = sum(int(d) * w for d, w in zip(reversed(key[:49]), weights)) % 11
+        if 1 <= int(key[38:40]) <= 12 and int(key[49]) == (0 if rest < 2 else 11 - rest):
+            return key
+    return None
+
+
+def is_national_nfse(text: str) -> bool:
+    """Diz se o texto é de uma NFS-e do modelo nacional."""
+    return _nfse_key(text) is not None
+
+
+def _nfse_date(text: str) -> Optional[datetime]:
+    """Data de emissão: a segunda data da linha "número, competência, emissão"."""
+    number = _nfse_key(text)[23:36].lstrip("0")
+    for line in text.splitlines():
+        match = _NFSE_VALUES_RE.match(line.strip())
+        if match and match.group(1).lstrip("0") == number:
+            return parse_date(match.group(3))
+    return None
+
+
+def _nfse_issuer(text: str) -> Optional[str]:
+    """Nome do prestador: o primeiro abaixo de "Nome / Nome Empresarial"."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for header, below in zip(lines, lines[1:]):
+        label = re.sub(r"\s", "", header).lower()
+        if label.startswith("tomador"):
+            return None
+        if not label.startswith("nome/nomeempresarial"):
+            continue
+        # Na mesma linha vem o e-mail (v1.0) ou "Município / UF" (v2.0).
+        name = re.sub(r"\s+(?:\S+@\S+|-)$", "", below)
+        name, city_state = re.subn(r"\s*/\s*[A-Z]{2}\s+\d.*$", "", name)
+        city = _NFSE_CITY_RE.search("\n".join(lines[:4]))
+        if city_state and city and name.lower().endswith(" " + city.group(1).lower()):
+            name = name[: -len(city.group(1))]
+        return _clean_name(name)
+    return None
 
 
 # =========================
@@ -218,6 +288,10 @@ def extract_invoice_number(text: str) -> Optional[str]:
     genérico (que casaria com telefone, CEP etc.). Se houver chave de acesso e
     o número impresso não combinar com ela, vale o da chave.
     """
+    nfse_key = _nfse_key(text)
+    if nfse_key:
+        return nfse_key[23:36].lstrip("0") or None
+
     normalized = " ".join(text.split())
 
     printed = _printed_invoice_number(normalized)
@@ -295,6 +369,10 @@ def extract_cnpj(text: str) -> Optional[str]:
     positivo em códigos de barras de boleto. Agora o dígito verificador é
     sempre conferido. O formato com pontuação é mantido na saída.
     """
+    nfse_key = _nfse_key(text)
+    if nfse_key and _validate_cnpj_digits(nfse_key[9:23]):
+        return _format_cnpj(nfse_key[9:23])
+
     key = _valid_access_key(" ".join(text.split()))
     if key and not 890 <= int(key[22:25]) <= 899:
         return _format_cnpj(key[6:20])
@@ -386,6 +464,9 @@ def extract_emitente(text: str, cnpj: Optional[str] = None) -> Optional[str]:
     3. Se não achar, e um ``cnpj`` for fornecido, o nome na linha do CNPJ (com ou
        sem pontuação) ou nas 3 linhas acima dela.
     """
+    if is_national_nfse(text):
+        return _nfse_issuer(text)
+
     stub = _RECEIPT_STUB_RE.search(" ".join(text.split()))
     if stub:
         name = _clean_name(stub.group(1))

@@ -15,6 +15,7 @@ from parsers import (
     extract_date_with_confidence,
     extract_emitente,
     extract_invoice_number,
+    is_national_nfse,
     parse_date,
     sanitize_filename,
 )
@@ -264,6 +265,71 @@ class TestExtractEmitente:
         assert extract_cnpj(f"Cliente {self.CLIENT}\n{key}") == self.ISSUER
         text = f"Outro Nome\nCHAVE DE ACESSO {key}\n{self.RECIPIENT}"
         assert extract_emitente(text, self.ISSUER) is None
+
+
+# ----------------------------------------------------------------------
+# NFS-e nacional (DANFSe)
+# ----------------------------------------------------------------------
+class TestNationalNfse:
+    CNPJ = "11.222.333/0001-81"
+
+    def _key(self, number=39):
+        body = "4211900" + "2" + "2" + "11222333000181" + f"{number:013d}" + "2608" + "123456789"
+        rest = sum(int(d) * (2 + i % 8) for i, d in enumerate(reversed(body))) % 11
+        return body + str(0 if rest < 2 else 11 - rest)
+
+    def _v1(self, name="OFICINA EXEMPLO LTDA"):
+        return (
+            f"Município de Nova Cidade / SC\nDANFSe v1.0\nChave de Acesso da NFS-e\n{self._key()}\n"
+            "Número da NFS-e Competência da NFS-e Data e Hora da emissão da NFS-e\n"
+            "39 01/08/2026 12/08/2026 14:37:04\n"
+            "Número da DPS Série da DPS Data e Hora da emissão da DPS\n9 900 11/08/2026 10:00:00\n"
+            "EMITENTE DA NFS-e CNPJ / CPF / NIF Inscrição Municipal Telefone\n"
+            f"Prestador do Serviço {self.CNPJ} - (48) 3333-0000\n"
+            f"Nome / Nome Empresarial E-mail\n{name} contato@exemplo.com.br\n"
+            "TOMADOR DO SERVIÇO CNPJ / CPF / NIF\nNome / Nome Empresarial E-mail\nCLIENTE FULANO -"
+        )
+
+    def _v2(self):
+        return (
+            f"DANFSe v2.0 Município: Nova Cidade - SC\nCHAVE DE ACESSO DA NFS-e\n{self._key()}\n"
+            "NÚMERO DA NFS-e COMPETÊNCIA DA NFS-e DATA E HORA DA EMISSÃO DA NFS-e\n"
+            "39 01/08/2026 12/08/2026 14:37:04\n"
+            f"PRESTADOR / FORNECEDOR CNPJ / CPF / NIF Telefone\n{self.CNPJ} - (48) 3333-0000\n"
+            "Nome / Nome Empresarial Município / Sigla UF Código IBGE / CEP\n"
+            "OFICINA EXEMPLO LTDA Nova Cidade / SC 42.11900 / 88.000-000\n"
+            "TOMADOR / ADQUIRENTE CNPJ / CPF / NIF\nNome / Nome Empresarial\nCLIENTE FULANO"
+        )
+
+    def test_reads_both_layouts(self):
+        for text in (self._v1(), self._v2()):
+            assert extract_date_with_confidence(text) == (datetime(2026, 8, 12), True)
+            assert extract_invoice_number(text) == "39"
+            assert extract_cnpj(text) == self.CNPJ
+            assert extract_emitente(text, self.CNPJ) == "OFICINA EXEMPLO LTDA"
+
+    def test_invalid_key_is_not_national(self):
+        key = self._key()
+        text = self._v1().replace(key, key[:-1] + str((int(key[-1]) + 1) % 10))
+        assert not is_national_nfse(text)
+
+    def test_customer_is_never_the_issuer(self):
+        text = self._v1().replace("Nome / Nome Empresarial E-mail\nOFICINA EXEMPLO LTDA contato@exemplo.com.br\n", "")
+        assert extract_emitente(text, self.CNPJ) is None
+
+
+class TestEmissionHeaderWithoutPreposition:
+    def test_date_below_header(self):
+        text = "Nome / Razão Social CNPJ/CPF Data emissão\nCLIENTE FULANO 000.000.000-00 15/07/2025"
+        assert extract_date_with_confidence(text) == (datetime(2025, 7, 15), True)
+
+    def test_two_line_header(self):
+        text = "Nome CNPJ/CPF Data emissão\nInscrição Estadual\nCLIENTE FULANO 15/07/2025"
+        assert extract_date_with_confidence(text) == (datetime(2025, 7, 15), True)
+
+    def test_other_date_label_is_not_skipped(self):
+        text = "Nome Data emissão\nData saída\nCLIENTE FULANO 16/07/2025"
+        assert extract_date_with_confidence(text) == (datetime(2025, 7, 16), False)
 
 
 # ----------------------------------------------------------------------

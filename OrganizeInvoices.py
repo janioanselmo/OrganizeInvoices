@@ -52,6 +52,7 @@ from parsers import (
     extract_emitente,
     extract_invoice_number,
     file_md5,
+    is_national_nfse,
 )
 
 
@@ -136,6 +137,10 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
     with pdfplumber.open(pdf_path) as pdf:
         for page in pdf.pages:
             text = page.extract_text() or ""
+            if is_national_nfse(text):
+                # Esse modelo tem espaços estreitos: com a folga padrão, as
+                # palavras do nome do prestador saem coladas.
+                text = page.extract_text(x_tolerance=1.5) or text
             if text.strip():
                 pages_text.append(text)
     return "\n".join(pages_text)
