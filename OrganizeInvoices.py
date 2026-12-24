@@ -45,7 +45,9 @@ import pandas as pd
 import pdfplumber
 from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
+import ocr
 from parsers import (
+    access_key_confirms,
     build_new_filename,
     extract_cnpj,
     extract_date_with_confidence,
@@ -243,6 +245,13 @@ def process_pdf(
     """Processa um único PDF — extrai dados, copia e registra resultado."""
     try:
         text = extract_text_from_pdf(pdf_path)
+        scanned = not text.strip()
+        problem = ""
+        if scanned:
+            try:
+                text = ocr.read_scanned_pdf(pdf_path)
+            except ocr.OcrUnavailable as error:
+                problem = f" Leitura da imagem indisponível: {error}."
 
         if not text.strip():
             return NotaFiscalInfo(
@@ -253,7 +262,7 @@ def process_pdf(
                 emitente=None,
                 cnpj=None,
                 status="ERRO",
-                mensagem="PDF sem texto extraível (provavelmente imagem escaneada).",
+                mensagem=f"PDF sem texto extraível (provavelmente imagem escaneada).{problem}",
                 nome_novo_arquivo=None,
                 pasta_destino=None,
             )
@@ -262,6 +271,9 @@ def process_pdf(
         numero_nota = extract_invoice_number(text)
         cnpj = extract_cnpj(text)
         emitente = extract_emitente(text, cnpj=cnpj)
+        # Letra trocada pelo OCR não aparece sozinha: só a chave de acesso, que
+        # tem dígito verificador, prova o número, o CNPJ e o mês.
+        ocr_confirmed = not scanned or access_key_confirms(text, data_emissao)
 
         if data_emissao:
             year_month_folder = (
@@ -312,6 +324,12 @@ def process_pdf(
         else:
             status = "REVISAR"
             mensagem = f"Data não identificada automaticamente. {mensagem}".strip()
+
+        if not ocr_confirmed:
+            status = "REVISAR"
+            mensagem = f"Nota lida da imagem, sem chave de acesso que confirme; confira tudo. {mensagem}"
+        elif scanned:
+            mensagem = f"Nota lida da imagem e confirmada pela chave de acesso. {mensagem}"
 
         return NotaFiscalInfo(
             arquivo_original=pdf_path.name,

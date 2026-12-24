@@ -102,7 +102,7 @@ Os testes em `tests/test_parsers.py` cobrem os parsers de data, CNPJ, número, e
 
 ### Observações técnicas
 
-- PDFs escaneados como imagem podem não ter texto extraível (status `ERRO` no log).
+- Notas em imagem são lidas com o OCR do Windows 10 ou 11, no próprio computador, sem internet. Saem `OK` quando a chave de acesso é válida e o mês dela combina com a emissão; sem isso, `REVISAR`. Fora do Windows, ou sem o idioma português instalado, saem `ERRO`.
 - A extração usa regex e heurísticas; layouts de NF brasileiras variam bastante.
 - O script **copia** os PDFs; nunca remove os originais.
 - PDFs de entrada, relatórios e arquivos organizados são ignorados pelo Git para evitar publicação acidental de documentos fiscais.
@@ -209,7 +209,7 @@ Tests in `tests/test_parsers.py` cover the date, CNPJ, invoice-number and issuer
 
 ### Technical notes
 
-- Scanned image-only PDFs may not have extractable text (status `ERRO` in the log).
+- Scanned invoices are read with the OCR built into Windows 10 and 11, on the computer itself, with no internet. They come out as `OK` when the access key is valid and its month matches the issue date, and as `REVISAR` otherwise. Outside Windows, or without the Portuguese language installed, they come out as `ERRO`.
 - Extraction uses regex and heuristics; Brazilian invoice layouts vary significantly.
 - The script **copies** PDFs; it never deletes originals.
 - Input PDFs, reports and organized files are ignored by Git to avoid accidental publication of fiscal documents.

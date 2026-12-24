@@ -6,7 +6,8 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[],
-    hiddenimports=[],
+    # Importados pelo Windows durante a leitura de imagem
+    hiddenimports=['winrt.windows.foundation', 'winrt.windows.foundation.collections'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

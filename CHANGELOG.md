@@ -10,6 +10,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 ## [Não lançado / Unreleased]
 
 ### 🇧🇷 PT-BR
+- **Novo**: notas em imagem são lidas com o OCR do Windows, sem internet, e conferidas pela chave de acesso.
 - **Novo**: NFS-e do modelo nacional (DANFSe v1.0 e v2.0): data, número, CNPJ e nome do prestador. Antes saía como `REVISAR`, com "PrestadordoServiço" no lugar do nome.
 - **Corrigido**: o cabeçalho "Data emissão", sem "de", também é reconhecido.
 - **Corrigido**: uma nota podia ser sobrescrita por outra com o mesmo nome de destino (ex.: `SEM_DATA_NF_SEM_NUMERO_SEM_EMITENTE_001.pdf` em execuções diferentes). Agora a nova recebe sufixo, e a cópia é feita em arquivo temporário e só depois renomeada.
@@ -25,6 +26,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ### 🇺🇸 English
 - **Fixed**: an invoice could be overwritten by another with the same target name (e.g. `SEM_DATA_NF_SEM_NUMERO_SEM_EMITENTE_001.pdf` in different runs). The new one now gets a suffix, and the copy goes to a temporary file that is renamed only when complete.
+- **Added**: scanned invoices are read with the Windows OCR, offline, and checked against the access key.
 - **Added**: Brazilian national service invoices (DANFSe v1.0 and v2.0): date, number, CNPJ and issuer. They used to come out as `REVISAR`, with a label in place of the name.
 - **Fixed**: the "Data emissão" header, without "de", is also recognized.
 - **Fixed**: a date without an issue-date label was reported as `OK`; it is now `REVISAR`. The date on the line below the DANFE "DATA DA EMISSÃO" header is now recognized.

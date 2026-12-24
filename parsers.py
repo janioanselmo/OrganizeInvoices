@@ -184,7 +184,7 @@ def extract_date(text: str) -> Optional[datetime]:
 # NFS-e NACIONAL (DANFSe)
 # =========================
 _NFSE_KEY_RE = re.compile(r"(?<!\d)\d{50}(?!\d)")
-_NFSE_VALUES_RE = re.compile(rf"^(\d{{1,13}})\s+{_DATE_RE}\s+{_DATE_RE}\s*\d{{2}}:\d{{2}}")
+_NFSE_VALUES_RE = re.compile(rf"^(\d{{1,13}})\s+{_DATE_RE}\s+{_DATE_RE}(?:\s|\d|$)")
 _NFSE_CITY_RE = re.compile(r"munic[ií]pio\s*(?:de|:)\s*(.+?)\s*[-/]\s*[A-Z]{2}\b", re.IGNORECASE)
 
 
@@ -356,6 +356,14 @@ def _validate_cnpj_digits(digits: str) -> bool:
 
 def _format_cnpj(digits: str) -> str:
     return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+
+
+def access_key_confirms(text: str, issued: Optional[datetime]) -> bool:
+    """Diz se há chave de acesso válida e se o mês dela é o da emissão."""
+    nfse_key = _nfse_key(text)
+    key = _valid_access_key(" ".join(text.split()))
+    year_month = nfse_key[36:40] if nfse_key else key[2:6] if key else None
+    return issued is not None and year_month == issued.strftime("%y%m")
 
 
 def extract_cnpj(text: str) -> Optional[str]:
