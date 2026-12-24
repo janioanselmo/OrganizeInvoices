@@ -181,8 +181,8 @@ _ADDRESS_BEFORE_RE = re.compile(
 )
 
 
-def _number_from_access_key(normalized: str) -> Optional[str]:
-    """Número da nota contido na primeira chave de acesso válida (44 dígitos).
+def _valid_access_key(normalized: str) -> Optional[str]:
+    """Primeira chave de acesso válida do texto (só os 44 dígitos).
 
     Confere modelo (55 ou 65), mês, CNPJ do emitente e dígito verificador, para
     não confundir a chave com código de barras de boleto.
@@ -198,9 +198,17 @@ def _number_from_access_key(normalized: str) -> Optional[str]:
             and _validate_cnpj_digits(key[6:20])
             and int(key[43]) == check
         ):
-            number = key[25:34]
-            return f"{number[:3]}.{number[3:6]}.{number[6:]}"
+            return key
     return None
+
+
+def _number_from_access_key(normalized: str) -> Optional[str]:
+    """Número da nota contido na chave de acesso."""
+    key = _valid_access_key(normalized)
+    if not key:
+        return None
+    number = key[25:34]
+    return f"{number[:3]}.{number[3:6]}.{number[6:]}"
 
 
 def extract_invoice_number(text: str) -> Optional[str]:
@@ -272,13 +280,25 @@ def _validate_cnpj_digits(digits: str) -> bool:
     return digits[-2:] == f"{first}{second}"
 
 
+def _format_cnpj(digits: str) -> str:
+    return f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/{digits[8:12]}-{digits[12:]}"
+
+
 def extract_cnpj(text: str) -> Optional[str]:
-    """Retorna o primeiro CNPJ **válido** encontrado no texto.
+    """Retorna o CNPJ do emitente: o da chave de acesso ou o primeiro **válido**.
+
+    A chave de acesso traz o CNPJ de quem emitiu; sem ela, vale o primeiro CNPJ
+    do texto. Exceção: séries 890 a 899 são notas avulsas, em que a chave traz
+    o CNPJ do fisco.
 
     Antes a função aceitava qualquer sequência de 14 dígitos, gerando falso
     positivo em códigos de barras de boleto. Agora o dígito verificador é
     sempre conferido. O formato com pontuação é mantido na saída.
     """
+    key = _valid_access_key(" ".join(text.split()))
+    if key and not 890 <= int(key[22:25]) <= 899:
+        return _format_cnpj(key[6:20])
+
     for match in re.finditer(
         r"\b(\d{2})\.(\d{3})\.(\d{3})/(\d{4})-(\d{2})\b", text
     ):
@@ -289,55 +309,125 @@ def extract_cnpj(text: str) -> Optional[str]:
     for match in re.finditer(r"\b(\d{14})\b", text):
         digits = match.group(1)
         if _validate_cnpj_digits(digits):
-            return (
-                f"{digits[:2]}.{digits[2:5]}.{digits[5:8]}/"
-                f"{digits[8:12]}-{digits[12:]}"
-            )
+            return _format_cnpj(digits)
     return None
 
 
 # =========================
 # EMITENTE
 # =========================
+# Rótulos e títulos que não fazem parte de um nome: o texto é cortado neles.
+_NOT_A_NAME_RE = re.compile(
+    r"\b(?:cnpj|cpf|data\s+d[ae]\s+(?:emiss|sa[ií]da|entrada)|inscri[cç][aã]o|insc\.|"
+    r"endere[cç]o|bairro|cep|munic[ií]pio|telefone|fone\s*[:/(\d]|danfe|documento\s+auxiliar|"
+    r"nota\s+fiscal|nf-?e\b|natureza\s+da|protocolo|chave\s+de\s+acesso|destinat[aá]rio|"
+    r"valor\s+total|s[eé]rie\b|folha\b)|\bn[º°]|\d{2}\.\d{3}\.\d{3}/|(?<!\d)\d{14}(?!\d)",
+    re.IGNORECASE,
+)
+_OPERATION_RE = re.compile(
+    r"^(?:venda|remessa|devolu[cç][aã]o|transfer[eê]ncia|bonifica[cç][aã]o|presta[cç][aã]o)\b",
+    re.IGNORECASE,
+)
+# Título de quadro, no começo da linha.
+_SECTION_PREFIX = r"^(?:dados\s+d[oa]s?\s+|identifica[cç][aã]o\s+d[oa]\s+|nome\s+d[oa]\s+)?"
+_RECIPIENT_SECTION_RE = re.compile(
+    _SECTION_PREFIX + r"(?:destinat[aá]rio|tomador|cliente|sacado|comprador|transportador)",
+    re.IGNORECASE,
+)
+_ISSUER_SECTION_RE = re.compile(
+    _SECTION_PREFIX + r"(?:emitente|prestador|fornecedor)", re.IGNORECASE
+)
+_ISSUER_TITLE_RE = re.compile(
+    r"^(?:dados|identifica[cç][aã]o)\s+do\s+emitente\b", re.IGNORECASE
+)
+_COMPANY_LABEL_RE = re.compile(r"raz[aã]o\s+social[:\s]*(.*)", re.IGNORECASE)
+_DANFE_RECIPIENT_HEADER_RE = re.compile(
+    r"raz[aã]o\s+social.*(?:data\s+d[ae]\s+emiss)", re.IGNORECASE
+)
+# Canhoto do DANFE. Exige "os produtos...", para não confundir com recibo
+# ("Recebemos de FULANO a importância de..."), em que o nome é o do pagador.
+_RECEIPT_STUB_RE = re.compile(
+    r"recebemos\s+d[ea]\s+(.{3,100}?)[\s,]+(?:os|as)\s+"
+    r"(?:produtos|mercadorias|servi[cç]os)\b",
+    re.IGNORECASE,
+)
+
+
+def _clean_name(value: str) -> Optional[str]:
+    """Nome sem os rótulos vizinhos, ou ``None`` se não sobrar um nome."""
+    value = value.strip(" :-/|")
+    label = _NOT_A_NAME_RE.search(value)
+    if label:
+        value = value[: label.start()].strip(" :-/|,")
+    if len(re.findall(r"[^\W\d_]", value)) < 3 or _OPERATION_RE.match(value):
+        return None
+    return value
+
+
+def _recipient_lines(lines: list[str]) -> list[bool]:
+    """Diz, para cada linha, se ela está no quadro do destinatário (ou tomador)."""
+    flags = []
+    recipient = False
+    for line in lines:
+        if _RECIPIENT_SECTION_RE.search(line) or _DANFE_RECIPIENT_HEADER_RE.search(line):
+            recipient = True
+        elif _ISSUER_SECTION_RE.search(line):
+            recipient = False
+        flags.append(recipient)
+    return flags
+
+
 def extract_emitente(text: str, cnpj: Optional[str] = None) -> Optional[str]:
-    """Tenta identificar o nome do emitente.
+    """Tenta identificar o nome do emitente, sem usar o quadro do destinatário.
 
-    1. Procura labels explícitos ("razão social", "emitente", "fornecedor").
-    2. Se não achar, e um ``cnpj`` for fornecido, procura nas 3 linhas
-       acima da linha onde o CNPJ aparece — em DANFEs o nome do emitente
-       costuma ficar imediatamente acima do CNPJ.
+    1. Canhoto do DANFE: "Recebemos de NOME os produtos...".
+    2. Rótulos explícitos ("razão social", "emitente", "fornecedor"), com o nome
+       na mesma linha ou, no quadro "Identificação do emitente", na linha de baixo.
+    3. Se não achar, e um ``cnpj`` for fornecido, o nome na linha do CNPJ (com ou
+       sem pontuação) ou nas 3 linhas acima dela.
     """
+    stub = _RECEIPT_STUB_RE.search(" ".join(text.split()))
+    if stub:
+        name = _clean_name(stub.group(1))
+        if name:
+            return name
+
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    recipient = _recipient_lines(lines)
 
-    candidate_patterns = [
-        r"raz[aã]o\s+social[:\s]*(.+)",
-        r"emitente[:\s]*(.+)",
-        r"fornecedor[:\s]*(.+)",
-    ]
-    for line in lines[:80]:
-        for pattern in candidate_patterns:
-            match = re.search(pattern, line, flags=re.IGNORECASE)
-            if match:
-                value = match.group(1).strip(" :-")
-                if len(value) > 2:
-                    return value
+    for index, line in enumerate(lines[:80]):
+        below = lines[index + 1] if index + 1 < len(lines) else ""
+        if recipient[index]:
+            continue
+        company = _COMPANY_LABEL_RE.search(line)
+        if company:
+            name = _clean_name(company.group(1))
+            if name:
+                return name
+        elif _ISSUER_TITLE_RE.search(line):
+            name = _clean_name(below)
+            if name and not _COMPANY_LABEL_RE.search(below):
+                return name
+        else:
+            # "Fornecedor" sem dois-pontos pode ser parte do próprio nome.
+            match = re.search(
+                r"\b(?:emitente\b[:\s]*|fornecedor\s*:)(.+)", line, flags=re.IGNORECASE
+            )
+            name = _clean_name(match.group(1)) if match else None
+            if name:
+                return name
 
-    if cnpj:
-        for index, line in enumerate(lines):
-            if cnpj in line:
-                for back in range(1, 4):
-                    if index - back < 0:
-                        break
-                    candidate = lines[index - back]
-                    if (
-                        len(candidate) > 3
-                        and not re.match(r"^[0-9\W]+$", candidate)
-                        and not re.search(
-                            r"endere[cç]o|cep|inscri[cç][aã]o|telefone",
-                            candidate,
-                            re.IGNORECASE,
-                        )
-                    ):
-                        return candidate
-                break
+    if not cnpj:
+        return None
+    digits = re.sub(r"\D", "", cnpj)
+    # Sem dígitos vizinhos: a chave de acesso também contém o CNPJ.
+    cnpj_re = re.compile(rf"(?<!\d)(?:{digits}|{re.escape(_format_cnpj(digits))})(?!\d)")
+    for index, line in enumerate(lines):
+        match = cnpj_re.search(line)
+        if not match or recipient[index]:
+            continue
+        for candidate in [line[: match.start()], *reversed(lines[max(0, index - 3): index])]:
+            name = _clean_name(candidate)
+            if name:
+                return name
     return None

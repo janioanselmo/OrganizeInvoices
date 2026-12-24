@@ -13,6 +13,7 @@ from parsers import (
     extract_cnpj,
     extract_date,
     extract_date_with_confidence,
+    extract_emitente,
     extract_invoice_number,
     parse_date,
     sanitize_filename,
@@ -194,6 +195,75 @@ class TestExtractInvoiceNumber:
         key = self._key()
         wrong = key[:-1] + str((int(key[-1]) + 1) % 10)
         assert extract_invoice_number(f"NF-e Nº 777 {wrong}") == "777"
+
+
+# ----------------------------------------------------------------------
+# issuer (all names and CNPJs are fictitious)
+# ----------------------------------------------------------------------
+class TestExtractEmitente:
+    ISSUER = "11.222.333/0001-81"
+    CLIENT = "11.444.777/0001-61"
+    RECIPIENT = (
+        "DESTINATÁRIO / REMETENTE\n"
+        "NOME / RAZÃO SOCIAL CNPJ / CPF DATA DA EMISSÃO\n"
+        f"CLIENTE FICTÍCIO SA {CLIENT} 15/03/2024\n"
+    )
+
+    def test_recipient_header_is_not_the_issuer(self):
+        text = f"FORNECEDOR FICTÍCIO LTDA\nCNPJ {self.ISSUER}\n{self.RECIPIENT}"
+        assert extract_emitente(text, self.ISSUER) == "FORNECEDOR FICTÍCIO LTDA"
+
+    def test_recipient_header_without_section_title(self):
+        header = self.RECIPIENT.split("\n", 1)[1]
+        text = f"ACME FICTÍCIA LTDA\nCNPJ {self.ISSUER}\n{header}"
+        assert extract_emitente(text, self.ISSUER) == "ACME FICTÍCIA LTDA"
+
+    def test_recipient_is_never_returned(self):
+        assert extract_emitente(self.RECIPIENT, self.CLIENT) is None
+        text = f"{self.RECIPIENT}Razão social: CLIENTE FICTÍCIO SA"
+        assert extract_emitente(text, self.CLIENT) is None
+
+    def test_receipt_stub(self):
+        text = (
+            "RECEBEMOS DE ACME FICTÍCIA LTDA OS PRODUTOS E/OU SERVIÇOS CONSTANTES DA\n"
+            f"NOTA FISCAL ELETRÔNICA INDICADA ABAIXO\n{self.RECIPIENT}"
+        )
+        assert extract_emitente(text) == "ACME FICTÍCIA LTDA"
+
+    def test_payment_receipt_is_not_a_stub(self):
+        assert extract_emitente("Recebemos de FULANO a importância de R$ 10,00") is None
+
+    def test_danfe_block_title(self):
+        text = f"IDENTIFICAÇÃO DO EMITENTE DANFE\nACME FICTÍCIA LTDA DANFE\n{self.RECIPIENT}"
+        assert extract_emitente(text) == "ACME FICTÍCIA LTDA"
+
+    def test_simple_labels(self):
+        assert extract_emitente("Emitente: Acme Ltda") == "Acme Ltda"
+        assert extract_emitente("Fornecedor: Acme Ltda") == "Acme Ltda"
+        assert extract_emitente(f"Razão Social: Acme Ltda CNPJ: {self.ISSUER}") == "Acme Ltda"
+
+    def test_service_invoice_sections(self):
+        client = "TOMADOR DE SERVIÇOS\nNome/Razão Social: Cliente SA\n"
+        issuer = "PRESTADOR DE SERVIÇOS\nNome/Razão Social: Acme Ltda\n"
+        assert extract_emitente(issuer + client) == "Acme Ltda"
+        assert extract_emitente(client + issuer) == "Acme Ltda"
+
+    def test_cnpj_without_punctuation(self):
+        text = "Acme Ltda\nCNPJ 11222333000181"
+        assert extract_emitente(text, self.ISSUER) == "Acme Ltda"
+
+    def test_name_on_the_cnpj_line(self):
+        assert extract_emitente(f"Pedido 12\nAcme Ltda CNPJ {self.ISSUER}", self.ISSUER) == "Acme Ltda"
+
+    def test_operation_is_not_a_name(self):
+        text = f"VENDA DE MERCADORIA 1234567\nINSCRIÇÃO ESTADUAL CNPJ\n123 {self.ISSUER}"
+        assert extract_emitente(text, self.ISSUER) is None
+
+    def test_access_key_gives_the_issuer_cnpj(self):
+        key = TestExtractInvoiceNumber()._key()
+        assert extract_cnpj(f"Cliente {self.CLIENT}\n{key}") == self.ISSUER
+        text = f"Outro Nome\nCHAVE DE ACESSO {key}\n{self.RECIPIENT}"
+        assert extract_emitente(text, self.ISSUER) is None
 
 
 # ----------------------------------------------------------------------
