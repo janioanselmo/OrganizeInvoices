@@ -90,14 +90,44 @@ def parse_date(date_str: str) -> Optional[datetime]:
     return None
 
 
-def extract_date(text: str) -> Optional[datetime]:
-    """Extrai a data de emissão do texto do PDF.
+# Cabeçalho de tabela do DANFE: o rótulo fica em uma linha e o valor na seguinte.
+_EMISSION_HEADER_RE = re.compile(r"data\s+d[ae]\s+emiss[aã]o", re.IGNORECASE)
+_OTHER_DATE_LABEL_RE = re.compile(
+    r"vencimento|pagamento|validade|impress[aã]o|recebimento|sa[ií]da|entrada",
+    re.IGNORECASE,
+)
+# Sem rótulo, exige que a data não seja pedaço de um número maior.
+_ISOLATED_DATE_RE = rf"(?<!\d){_DATE_RE}(?!\d)"
+
+
+def _date_below_header(text: str) -> Optional[datetime]:
+    """Data na linha logo abaixo do cabeçalho "DATA DA EMISSÃO" (DANFE).
+
+    Só vale quando não há dúvida: o cabeçalho não traz outro rótulo de data e a
+    linha de baixo tem uma única data.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for header, below in zip(lines, lines[1:]):
+        if not _EMISSION_HEADER_RE.search(header) or _OTHER_DATE_LABEL_RE.search(header):
+            continue
+        found = re.findall(_ISOLATED_DATE_RE, below)
+        if len(found) == 1:
+            parsed = parse_date(found[0])
+            if parsed:
+                return parsed
+    return None
+
+
+def extract_date_with_confidence(text: str) -> tuple[Optional[datetime], bool]:
+    """Extrai a data de emissão e diz se ela veio de um rótulo de emissão.
 
     1. Padrões explícitos de "data de emissão" / "emissão" / "dt. emissão"
-       ganham prioridade absoluta.
+       ganham prioridade absoluta; depois, a linha abaixo do cabeçalho
+       "DATA DA EMISSÃO". Nesses casos devolve ``(data, True)``.
     2. No fallback genérico, **rejeita** datas próximas a labels como
        "vencimento", "pagamento", "validade", "impressão" ou "recebimento" —
-       evita tratar vencimento como emissão.
+       evita tratar vencimento como emissão. A data devolvida é só um palpite:
+       ``(data, False)``, e a nota precisa de revisão.
     """
     normalized = " ".join(text.split())
 
@@ -112,39 +142,95 @@ def extract_date(text: str) -> Optional[datetime]:
         if match:
             parsed = parse_date(match.group(1))
             if parsed:
-                return parsed
+                return parsed, True
+
+    parsed = _date_below_header(text)
+    if parsed:
+        return parsed, True
 
     bad_label = re.compile(
         r"(vencimento|pagamento|validade|impress[aã]o|recebimento)[:\s]*$",
         re.IGNORECASE,
     )
-    for match in re.finditer(_DATE_RE, normalized):
+    for match in re.finditer(_ISOLATED_DATE_RE, normalized):
         prefix = normalized[max(0, match.start() - 20): match.start()]
         if bad_label.search(prefix):
             continue
         parsed = parse_date(match.group(1))
         if parsed:
-            return parsed
-    return None
+            return parsed, False
+    return None, False
+
+
+def extract_date(text: str) -> Optional[datetime]:
+    """Só a data de ``extract_date_with_confidence``."""
+    return extract_date_with_confidence(text)[0]
 
 
 # =========================
 # NÚMERO DA NOTA
 # =========================
+_ACCESS_KEY_RE = re.compile(r"(?<!\d)\d{4}(?:[ .]?\d{4}){10}(?!\d)")
+_NUMBER_VALUE = r"\s*[:\-]?\s*([0-9][0-9\.\-\/]{0,19})"
+# "nº", "n°", "no", "n.º", com ou sem ponto no fim ("Nº.").
+_NUMBER_LABEL = r"n(?:\.?[ºo°])?\.?"
+_ADDRESS_BEFORE_RE = re.compile(
+    r"\b(?:rua|av|avenida|rod|rodovia|travessa|alameda|pra[cç]a|estrada|"
+    r"endere[cç]o|logradouro)\b(?!.*\b(?:nota|nf|danfe)\b)",
+    re.IGNORECASE,
+)
+
+
+def _number_from_access_key(normalized: str) -> Optional[str]:
+    """Número da nota contido na primeira chave de acesso válida (44 dígitos).
+
+    Confere modelo (55 ou 65), mês, CNPJ do emitente e dígito verificador, para
+    não confundir a chave com código de barras de boleto.
+    """
+    for match in _ACCESS_KEY_RE.finditer(normalized):
+        key = re.sub(r"\D", "", match.group(0))
+        weights = [2 + i % 8 for i in range(43)]
+        rest = sum(int(d) * w for d, w in zip(reversed(key[:43]), weights)) % 11
+        check = 0 if rest < 2 else 11 - rest
+        if (
+            key[20:22] in ("55", "65")
+            and 1 <= int(key[4:6]) <= 12
+            and _validate_cnpj_digits(key[6:20])
+            and int(key[43]) == check
+        ):
+            number = key[25:34]
+            return f"{number[:3]}.{number[3:6]}.{number[6:]}"
+    return None
+
+
 def extract_invoice_number(text: str) -> Optional[str]:
     """Extrai o número da nota fiscal.
 
     Padrões priorizam termos típicos de DANFE/NF-e antes de cair em "número"
-    genérico (que casaria com telefone, CEP etc.).
+    genérico (que casaria com telefone, CEP etc.). Se houver chave de acesso e
+    o número impresso não combinar com ela, vale o da chave.
     """
     normalized = " ".join(text.split())
 
+    printed = _printed_invoice_number(normalized)
+    from_key = _number_from_access_key(normalized)
+    if from_key and (
+        not printed or re.sub(r"\D", "", printed).lstrip("0")
+        != re.sub(r"\D", "", from_key).lstrip("0")
+    ):
+        return from_key
+    return printed
+
+
+def _printed_invoice_number(normalized: str) -> Optional[str]:
+    """Número da nota conforme os rótulos impressos no documento."""
     patterns = [
-        r"nf[\-\s]?e?\s+n[ºo°]?\s*[:\-]?\s*([0-9][0-9\.\-\/]{0,19})",
-        r"nfc[\-\s]?e?\s+n[ºo°]?\s*[:\-]?\s*([0-9][0-9\.\-\/]{0,19})",
-        r"nota\s+fiscal\s+eletr[oô]nica\s*n[ºo°]?\s*[:\-]?\s*([0-9][0-9\.\-\/]{0,19})",
-        r"n[uú]mero\s+da\s+nota[:\s]*([A-Z0-9\-\/\.]{1,20})",
-        r"n[ºo°]\s*[:\-]?\s*([0-9][0-9\.\-\/]{1,19})",
+        rf"nf[\-\s]?e?\s+{_NUMBER_LABEL}{_NUMBER_VALUE}",
+        rf"nfc[\-\s]?e?\s+{_NUMBER_LABEL}{_NUMBER_VALUE}",
+        rf"nota\s+fiscal(?:\s+eletr[oô]nica)?\s*{_NUMBER_LABEL}{_NUMBER_VALUE}",
+        # Aceita letras ("AB-123/4"), mas exige um dígito: não captura a
+        # palavra seguinte ao rótulo.
+        r"n[uú]mero\s+da\s+nota(?:\s+fiscal)?[:\s]*(?=[A-Z\-\/\.]*[0-9])([A-Z0-9\-\/\.]{1,20})",
     ]
     for pattern in patterns:
         match = re.search(pattern, normalized, flags=re.IGNORECASE)
@@ -152,6 +238,19 @@ def extract_invoice_number(text: str) -> Optional[str]:
             value = match.group(1).strip(" .-/")
             if value:
                 return value
+
+    # Rótulo genérico: "nº" isolado (não o fim de "ano" nem a palavra "no") e
+    # fora de endereço.
+    for match in re.finditer(
+        r"(?<!\w)(?:[nN]\.?[º°]\.?|N[oO]\.?|no\.)\s*[:\-]?\s*([0-9][0-9\.\-\/]{1,19})",
+        normalized,
+    ):
+        before = normalized[max(0, match.start() - 60): match.start()]
+        if _ADDRESS_BEFORE_RE.search(before):
+            continue
+        value = match.group(1).strip(" .-/")
+        if value:
+            return value
     return None
 
 

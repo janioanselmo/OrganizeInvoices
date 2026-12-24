@@ -7,6 +7,22 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [Não lançado / Unreleased]
+
+### 🇧🇷 PT-BR
+- **Corrigido**: uma nota podia ser sobrescrita por outra com o mesmo nome de destino (ex.: `SEM_DATA_NF_SEM_NUMERO_SEM_EMITENTE_001.pdf` em execuções diferentes). Agora a nova recebe sufixo, e a cópia é feita em arquivo temporário e só depois renomeada.
+- **Corrigido**: data sem rótulo de emissão saía como `OK`; agora sai como `REVISAR`. A data na linha abaixo do cabeçalho "DATA DA EMISSÃO" do DANFE passa a ser reconhecida.
+- **Corrigido**: número da nota tirado do endereço, do ano ou da palavra seguinte ao rótulo. `Nº.` com ponto é aceito, e a chave de acesso válida prevalece sobre um número diferente dela.
+- **Corrigido**: o relatório da execução anterior era apagado; agora é renomeado com data e hora.
+
+### 🇺🇸 English
+- **Fixed**: an invoice could be overwritten by another with the same target name (e.g. `SEM_DATA_NF_SEM_NUMERO_SEM_EMITENTE_001.pdf` in different runs). The new one now gets a suffix, and the copy goes to a temporary file that is renamed only when complete.
+- **Fixed**: a date without an issue-date label was reported as `OK`; it is now `REVISAR`. The date on the line below the DANFE "DATA DA EMISSÃO" header is now recognized.
+- **Fixed**: invoice number taken from the address, the year or the word after the label. `Nº.` with a dot is accepted, and a valid access key wins over a number that differs from it.
+- **Fixed**: the previous run's report was erased; it is now renamed with date and time.
+
+---
+
 ## [v1.1.0] — 2026-05-17 — Auditoria + endurecimento dos parsers / Audit + parser hardening
 
 ### 🇧🇷 PT-BR

@@ -12,6 +12,7 @@ from parsers import (
     _validate_cnpj_digits,
     extract_cnpj,
     extract_date,
+    extract_date_with_confidence,
     extract_invoice_number,
     parse_date,
     sanitize_filename,
@@ -74,6 +75,32 @@ class TestExtractDate:
         text = "Dt. Emissão: 02/02/2024"
         assert extract_date(text) == datetime(2024, 2, 2)
 
+    def test_labelled_date_is_trusted(self):
+        assert extract_date_with_confidence("Emissão: 02/02/2024") == (
+            datetime(2024, 2, 2), True)
+
+    def test_unlabelled_date_is_only_a_guess(self):
+        # The second due date gets past the "vencimento" filter: it must not
+        # be reported as a confirmed issue date.
+        date, trusted = extract_date_with_confidence("Vencimento: 30/04/2024 30/05/2024")
+        assert trusted is False
+        assert date == datetime(2024, 5, 30)
+
+    def test_danfe_header_with_date_on_next_line_is_trusted(self):
+        text = (
+            "Protocolo 10/01/2024\n"
+            "NOME / RAZÃO SOCIAL CNPJ / CPF DATA DA EMISSÃO\n"
+            "CLIENTE FICTÍCIO LTDA 11.222.333/0001-81 15/03/2024"
+        )
+        assert extract_date_with_confidence(text) == (datetime(2024, 3, 15), True)
+
+    def test_ambiguous_header_is_not_trusted(self):
+        text = "DATA DA EMISSÃO DATA DE SAÍDA\n15/03/2024 20/03/2024"
+        assert extract_date_with_confidence(text)[1] is False
+
+    def test_date_inside_longer_number_is_ignored(self):
+        assert extract_date("Código 99915/03/20241") is None
+
 
 # ----------------------------------------------------------------------
 # CNPJ
@@ -129,6 +156,44 @@ class TestExtractInvoiceNumber:
 
     def test_no_match_returns_none(self):
         assert extract_invoice_number("Texto sem indicação de número") is None
+
+    def test_dot_after_ordinal(self):
+        text = "NF-e Nº. 000.123.456 Av. Brasil, nº 1234 ano 2024"
+        assert extract_invoice_number(text) == "000.123.456"
+
+    def test_year_and_address_are_not_the_number(self):
+        assert extract_invoice_number("Compras do ano 2024") is None
+        assert extract_invoice_number("Pagar no 15 dia útil") is None
+        assert extract_invoice_number("Av. Brasil, nº 1234, Centro") is None
+
+    def test_generic_label_after_address(self):
+        text = "Av. Brasil, nº 1234, Centro. Nota nº 987"
+        assert extract_invoice_number(text) == "987"
+
+    def test_word_after_label_is_not_the_number(self):
+        assert extract_invoice_number("Número da nota Data de emissão") is None
+        assert extract_invoice_number("Número da nota fiscal: 4321") == "4321"
+
+    # Fictitious key: UF 42, 03/2024, CNPJ 11.222.333/0001-81, model 55, no. 123456
+    KEY = "4224 0311 2223 3300 0181 5500 1000 1234 5610 0000 0010"
+
+    def _key(self):
+        body = self.KEY.replace(" ", "")[:43]
+        rest = sum(int(d) * (2 + i % 8) for i, d in enumerate(reversed(body))) % 11
+        return body + str(0 if rest < 2 else 11 - rest)
+
+    def test_access_key_beats_wrong_label(self):
+        text = f"Pedido Nº 777 CHAVE DE ACESSO {self._key()}"
+        assert extract_invoice_number(text) == "000.123.456"
+
+    def test_printed_format_is_kept_when_it_matches_the_key(self):
+        text = f"NF-e Nº 123456 CHAVE DE ACESSO {self._key()}"
+        assert extract_invoice_number(text) == "123456"
+
+    def test_invalid_key_is_ignored(self):
+        key = self._key()
+        wrong = key[:-1] + str((int(key[-1]) + 1) % 10)
+        assert extract_invoice_number(f"NF-e Nº 777 {wrong}") == "777"
 
 
 # ----------------------------------------------------------------------

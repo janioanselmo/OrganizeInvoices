@@ -31,6 +31,7 @@ As dependências oficiais ficam em ``requirements.txt``.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import sys
 from dataclasses import dataclass
@@ -44,7 +45,7 @@ import pdfplumber
 from parsers import (
     build_new_filename,
     extract_cnpj,
-    extract_date,
+    extract_date_with_confidence,
     extract_emitente,
     extract_invoice_number,
     file_md5,
@@ -140,6 +141,27 @@ def extract_text_from_pdf(pdf_path: Path) -> str:
 # =========================
 # CÓPIA E DEDUPE
 # =========================
+PARTIAL_MARK = ".parcial"
+
+
+def move_without_overwrite(src: Path, dst: Path) -> Path:
+    """Renomeia ``src`` para ``dst`` sem nunca substituir um arquivo existente.
+
+    Se ``dst`` já existir, usa ``nome-2``, ``nome-3``... Devolve o caminho final.
+    """
+    attempt = 1
+    candidate = dst
+    while True:
+        if not candidate.exists():
+            try:
+                os.rename(src, candidate)
+                return candidate
+            except FileExistsError:
+                pass  # criado por outro processo neste instante
+        attempt += 1
+        candidate = dst.with_name(f"{dst.stem}-{attempt}{dst.suffix}")
+
+
 def copy_with_dedupe(src: Path, dst: Path) -> tuple[Path, bool]:
     """Copia ``src`` para ``dst``, evitando duplicar conteúdo já presente.
 
@@ -147,15 +169,25 @@ def copy_with_dedupe(src: Path, dst: Path) -> tuple[Path, bool]:
     existir no diretório de destino, devolve o caminho dele e ``novo=False``
     em vez de criar uma cópia extra. Isso evita inchaço quando o operador
     roda o script duas vezes com os mesmos PDFs na ``Entrada``.
+
+    Se o nome de destino já for de outra nota, a cópia recebe um sufixo; nada
+    é sobrescrito. A cópia é feita em arquivo temporário e só depois renomeada,
+    para uma falha no meio não deixar um PDF incompleto com nome definitivo.
     """
     dst.parent.mkdir(parents=True, exist_ok=True)
     src_hash = file_md5(src)
     if dst.parent.exists():
         for existing in dst.parent.iterdir():
+            if PARTIAL_MARK in existing.suffixes:
+                continue
             if existing.is_file() and file_md5(existing) == src_hash:
                 return existing, False
-    shutil.copy2(src, dst)
-    return dst, True
+    partial = dst.with_name(f"{dst.stem}.{os.getpid()}{PARTIAL_MARK}{dst.suffix}")
+    try:
+        shutil.copy2(src, partial)
+        return move_without_overwrite(partial, dst), True
+    finally:
+        partial.unlink(missing_ok=True)
 
 
 # =========================
@@ -180,7 +212,7 @@ def process_pdf(pdf_path: Path, sequence: int, paths: Paths) -> NotaFiscalInfo:
                 pasta_destino=None,
             )
 
-        data_emissao = extract_date(text)
+        data_emissao, data_confirmada = extract_date_with_confidence(text)
         numero_nota = extract_invoice_number(text)
         cnpj = extract_cnpj(text)
         emitente = extract_emitente(text, cnpj=cnpj)
@@ -204,16 +236,25 @@ def process_pdf(pdf_path: Path, sequence: int, paths: Paths) -> NotaFiscalInfo:
 
         final_path, is_new = copy_with_dedupe(pdf_path, year_month_folder / new_filename)
 
-        if data_emissao:
-            status = "OK"
+        if not is_new:
+            mensagem = f"Duplicado de {final_path.name}; cópia não criada."
+        elif final_path.name != new_filename:
             mensagem = (
-                "Arquivo processado com sucesso."
-                if is_new
-                else f"Duplicado de {final_path.name}; cópia não criada."
+                f"Já existia outra nota com o nome {new_filename}; "
+                f"gravada como {final_path.name}."
             )
         else:
+            mensagem = ""
+
+        if data_confirmada:
+            status = "OK"
+            mensagem = mensagem or "Arquivo processado com sucesso."
+        elif data_emissao:
             status = "REVISAR"
-            mensagem = "Data não identificada automaticamente."
+            mensagem = f"Data sem rótulo de emissão; confira a data e a pasta. {mensagem}".strip()
+        else:
+            status = "REVISAR"
+            mensagem = f"Data não identificada automaticamente. {mensagem}".strip()
 
         return NotaFiscalInfo(
             arquivo_original=pdf_path.name,
@@ -266,9 +307,16 @@ def _records_from_items(items: list[NotaFiscalInfo]) -> list[dict]:
     ]
 
 
+def _dated_name(path: Path, when: datetime) -> Path:
+    return path.with_name(f"{path.stem}_{when:%Y%m%d_%H%M%S}{path.suffix}")
+
+
 def generate_excel_report(items: list[NotaFiscalInfo], paths: Paths) -> Path:
-    """Grava o relatório em Excel. Se o arquivo estiver aberto, salva uma
-    cópia com timestamp e mostra o caminho efetivo.
+    """Grava o relatório em Excel, sem apagar o da execução anterior.
+
+    O relatório anterior é renomeado com a data e a hora em que foi gravado. Se
+    ele estiver aberto, fica como está, o novo é salvo com timestamp e a função
+    mostra o caminho efetivo.
     """
     df = pd.DataFrame(_records_from_items(items))
     if not df.empty:
@@ -279,15 +327,17 @@ def generate_excel_report(items: list[NotaFiscalInfo], paths: Paths) -> Path:
         )
 
     target = paths.excel_report
+    partial = target.with_name(f"{target.stem}{PARTIAL_MARK}{target.suffix}")
+    with pd.ExcelWriter(partial, engine="openpyxl") as writer:
+        df.to_excel(writer, index=False, sheet_name="NotasOrganizadas")
+
     try:
-        with pd.ExcelWriter(target, engine="openpyxl") as writer:
-            df.to_excel(writer, index=False, sheet_name="NotasOrganizadas")
-        return target
+        if target.exists():
+            saved_at = datetime.fromtimestamp(target.stat().st_mtime)
+            move_without_overwrite(target, _dated_name(target, saved_at))
+        return move_without_overwrite(partial, target)
     except PermissionError:
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        fallback = target.with_name(f"{target.stem}_{timestamp}{target.suffix}")
-        with pd.ExcelWriter(fallback, engine="openpyxl") as writer:
-            df.to_excel(writer, index=False, sheet_name="NotasOrganizadas")
+        fallback = move_without_overwrite(partial, _dated_name(target, datetime.now()))
         print(
             f"\nAtenção: '{target.name}' está aberto em outro programa. "
             f"Salvei o relatório em '{fallback.name}'.",
