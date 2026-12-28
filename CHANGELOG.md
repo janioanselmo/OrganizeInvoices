@@ -7,7 +7,7 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
-## [Não lançado / Unreleased]
+## [v1.2.0] — 2026-12-28 — OCR, NFS-e nacional e proteção das notas / OCR, national NFS-e and safer copies
 
 ### 🇧🇷 PT-BR
 - **Novo**: notas em imagem são lidas com o OCR do Windows, sem internet, e conferidas pela chave de acesso.
