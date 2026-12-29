@@ -72,7 +72,9 @@ python OrganizeInvoices.py --input "C:\Downloads\NFs" --output "D:\Arquivo\NFs"
 | `--recursive` `-r` | Lê também as subpastas da entrada. |
 | `--verbose` `-v` | Mostra mensagem detalhada por arquivo. |
 
-O código de saída é 0 quando todas as notas foram processadas e 1 quando alguma deu `ERRO`.
+A entrada não pode ser a própria saída nem ficar dentro dela. Nesse caso o índice de duplicados encontraria os próprios originais. Você pode usar uma subpasta da entrada como saída, por exemplo, `Entrada/Organizadas`.
+
+O código de saída é 0 quando todas as notas foram processadas, 1 quando alguma deu `ERRO` e 2 para argumentos inválidos.
 
 ### Saídas geradas
 
@@ -180,7 +182,9 @@ python OrganizeInvoices.py --input "C:\Downloads\NFs" --output "D:\Arquivo\NFs"
 | `--recursive` `-r` | Also read the input subfolders. |
 | `--verbose` `-v` | Print per-file detail. |
 
-The exit code is 0 when every invoice was processed and 1 when any ended in `ERRO`.
+Keep the input folder outside the output folder. Using the same folder for both or placing the input under the output would count the originals as archived copies. The output can be a subfolder of the input, such as `Entrada/Organizadas`.
+
+The exit code is 0 when every invoice was processed, 1 when any ended in `ERRO`, and 2 for invalid arguments.
 
 ### Generated outputs
 

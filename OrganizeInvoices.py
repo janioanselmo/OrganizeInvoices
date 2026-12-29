@@ -19,7 +19,8 @@ Uso:
     python OrganizeInvoices.py [--base PATH] [--input PATH] [--output PATH]
                                [--report PATH] [--recursive] [--verbose]
 
-Código de saída: 0 se todas as notas foram processadas, 1 se alguma deu ERRO.
+Código de saída: 0 se todas as notas foram processadas, 1 se alguma deu ERRO,
+                 2 para argumentos inválidos.
 
 Estrutura padrão (relativa ao script ou a ``--base``):
     Notas/
@@ -505,15 +506,19 @@ def _paths_from_args(args: argparse.Namespace) -> Paths:
 def find_pdfs(paths: Paths) -> tuple[list[Path], list[Path]]:
     """PDFs da entrada: ``(no primeiro nível, em subpastas)``.
 
-    As pastas de saída e de relatórios nunca são lidas, mesmo dentro da entrada.
+    Ignora as pastas de saída e de relatórios quando são subpastas da entrada.
     """
+    excluded = {
+        folder for folder in (paths.output_dir, paths.report_dir)
+        if paths.input_dir in folder.parents
+    }
     top, nested = [], []
     for path in sorted(paths.input_dir.rglob("*")):
         if path.suffix.lower() != ".pdf" or not path.is_file():
             continue
         if path.parent == paths.input_dir:
             top.append(path)
-        elif not {paths.output_dir, paths.report_dir} & set(path.parents):
+        elif excluded.isdisjoint(path.parents):
             nested.append(path)
     return top, nested
 
@@ -521,6 +526,15 @@ def find_pdfs(paths: Paths) -> tuple[list[Path], list[Path]]:
 def main(argv: Optional[list[str]] = None) -> int:
     args = _parse_args(argv)
     paths = _paths_from_args(args)
+    # O índice de duplicados varre toda a saída, inclusive as subpastas.
+    input_dir, output_dir = paths.input_dir.resolve(), paths.output_dir.resolve()
+    if output_dir == input_dir or output_dir in input_dir.parents:
+        print(
+            "A pasta de entrada (--input) deve ficar fora da pasta de saída (--output). "
+            "Escolha outra saída, por exemplo uma subpasta Organizadas na entrada.",
+            file=sys.stderr,
+        )
+        return 2
     ensure_directories(paths)
 
     pdf_files, nested = find_pdfs(paths)
