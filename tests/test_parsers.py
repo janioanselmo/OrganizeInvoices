@@ -351,3 +351,20 @@ class TestSanitizeFilename:
 
     def test_caps_length(self):
         assert len(sanitize_filename("a" * 200)) == 80
+
+
+def test_cnpj_is_not_taken_from_the_recipient_when_it_comes_first():
+    text = "\n".join([
+        "NOTA FISCAL DE SERVICO",
+        "DESTINATARIO",
+        "Razao Social: CLIENTE FICTICIO SA",
+        "CNPJ: 99.005.566/0001-73",
+        "DADOS DO EMITENTE",
+        "OFICINA IMAGINARIA LTDA",
+        "CNPJ: 99.003.344/0001-11",
+    ])
+    assert extract_cnpj(text) == "99.003.344/0001-11"
+
+
+def test_cnpj_of_the_recipient_is_used_when_there_is_no_other():
+    assert extract_cnpj("DESTINATARIO\nCNPJ: 99.005.566/0001-73") == "99.005.566/0001-73"

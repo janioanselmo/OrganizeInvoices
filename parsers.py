@@ -370,8 +370,9 @@ def extract_cnpj(text: str) -> Optional[str]:
     """Retorna o CNPJ do emitente: o da chave de acesso ou o primeiro **válido**.
 
     A chave de acesso traz o CNPJ de quem emitiu; sem ela, vale o primeiro CNPJ
-    do texto. Exceção: séries 890 a 899 são notas avulsas, em que a chave traz
-    o CNPJ do fisco.
+    fora do quadro do destinatário e, se não houver, o primeiro do texto.
+    Exceção: séries 890 a 899 são notas avulsas, em que a chave traz o CNPJ do
+    fisco.
 
     Antes a função aceitava qualquer sequência de 14 dígitos, gerando falso
     positivo em códigos de barras de boleto. Agora o dígito verificador é
@@ -385,6 +386,12 @@ def extract_cnpj(text: str) -> Optional[str]:
     if key and not 890 <= int(key[22:25]) <= 899:
         return _format_cnpj(key[6:20])
 
+    lines = [line.strip() for line in text.splitlines()]
+    issuer_lines = [line for line, recipient in zip(lines, _recipient_lines(lines)) if not recipient]
+    return _first_valid_cnpj("\n".join(issuer_lines)) or _first_valid_cnpj(text)
+
+
+def _first_valid_cnpj(text: str) -> Optional[str]:
     for match in re.finditer(
         r"\b(\d{2})\.(\d{3})\.(\d{3})/(\d{4})-(\d{2})\b", text
     ):

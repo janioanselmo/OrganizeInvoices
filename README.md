@@ -19,7 +19,7 @@ O script lê PDFs de notas fiscais, extrai texto com `pdfplumber`, identifica da
 - Extração heurística de data, número, emitente e CNPJ.
 - **Validação do dígito verificador** do CNPJ.
 - **Dedupe por MD5** em toda a pasta `Organizadas/`: rodar 2× com a mesma entrada não duplica arquivos.
-- Nome do emitente tirado do canhoto, dos rótulos ou da vizinhança do CNPJ; o quadro do destinatário é ignorado.
+- Nome do emitente tirado do canhoto, dos rótulos ou da vizinhança do CNPJ; o quadro do destinatário é ignorado, também na escolha do CNPJ.
 - **Nada é sobrescrito**: se o nome de destino já for de outra nota, a nova recebe um sufixo (`-2`, `-3`...) e o relatório avisa.
 - Número da nota conferido com a chave de acesso (44 dígitos), quando ela aparece no texto.
 - Data sem rótulo de emissão é tratada como palpite: a nota é organizada, mas sai como `REVISAR`.
@@ -126,7 +126,7 @@ The script reads invoice PDFs, extracts text with `pdfplumber`, identifies the i
 - Heuristic extraction of date, number, issuer and CNPJ.
 - **CNPJ check digit validation**.
 - **MD5-based deduplication** across the whole `Organizadas/` folder: running twice on the same input doesn't duplicate files.
-- Issuer name taken from the receipt stub, the labels or the text around the CNPJ; the recipient block is ignored.
+- Issuer name taken from the receipt stub, the labels or the text around the CNPJ; the recipient block is ignored, also when choosing the CNPJ.
 - **Nothing is overwritten**: if the target name already belongs to another invoice, the new one gets a suffix (`-2`, `-3`...) and the report says so.
 - Invoice number checked against the 44-digit access key when it is present in the text.
 - A date without an issue-date label is treated as a guess: the invoice is filed, but flagged `REVISAR`.
