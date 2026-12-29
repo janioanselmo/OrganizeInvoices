@@ -7,6 +7,16 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [v1.2.1] — 2026-12-28 — CNPJ do emitente / Issuer CNPJ
+
+### 🇧🇷 PT-BR
+- **Corrigido**: sem chave de acesso e com o quadro do destinatário antes do emitente, o relatório trazia o CNPJ do destinatário como `OK`.
+
+### 🇺🇸 English
+- **Fixed**: with no access key and the recipient block before the issuer, the report showed the CNPJ of the recipient as `OK`.
+
+---
+
 ## [v1.2.0] — 2026-12-28 — OCR, NFS-e nacional e proteção das notas / OCR, national NFS-e and safer copies
 
 ### 🇧🇷 PT-BR
