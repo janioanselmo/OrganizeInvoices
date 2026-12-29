@@ -144,13 +144,36 @@ def test_subfolders_only_when_asked(paths, capsys):
     assert len(organized(paths)) == 1
 
 
+@pytest.mark.parametrize("output", ["input_dir", "base"])
+def test_originals_cannot_be_indexed_as_copies(paths, capsys, output):
+    original = paths.input_dir / "a.pdf"
+    original.write_text("nota", encoding="utf-8")
+    args = ["--base", str(paths.base), "--output", str(getattr(paths, output))]
+    assert app.main(args) == 2
+    error = capsys.readouterr().err
+    assert "--input" in error and "--output" in error
+    assert not paths.excel_report.exists()
+    assert original.read_text(encoding="utf-8") == "nota"
+
+
+@pytest.mark.parametrize("report", ["input_dir", "base"])
+def test_report_at_or_above_input_keeps_nested_pdfs(paths, report):
+    sub = paths.input_dir / "marco"
+    sub.mkdir()
+    (sub / "a.pdf").write_text("Emissão: 15/03/2024", encoding="utf-8")
+    args = ["--base", str(paths.base), "--report", str(getattr(paths, report)), "-r"]
+    assert app.main(args) == 0
+    assert organized(paths) == ["Emissão: 15/03/2024"]
+
+
 def test_output_inside_input_is_not_read(paths):
     args = ["--input", str(paths.base), "--output", str(paths.output_dir),
             "--report", str(paths.report_dir), "--recursive"]
     (paths.input_dir / "a.pdf").write_text("Emissão: 15/03/2024", encoding="utf-8")
+    (paths.report_dir / "ignorar.pdf").write_text("relatório", encoding="utf-8")
     app.main(args)
     app.main(args)
-    assert len(pd.read_excel(paths.excel_report)) == 1
+    assert list(pd.read_excel(paths.excel_report)["arquivo_original"]) == ["a.pdf"]
 
 
 def test_text_starting_with_equals_is_not_a_formula(paths):
