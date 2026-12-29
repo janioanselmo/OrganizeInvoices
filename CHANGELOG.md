@@ -7,6 +7,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [v1.2.2] — 2026-12-29 — Nota sem número / Missing number
+
+### 🇧🇷 PT-BR
+- **Mudou**: nota sem número encontrado sai como `REVISAR`; antes saía `OK`.
+
+### 🇺🇸 English
+- **Changed**: an invoice whose number is not found is flagged `REVISAR`; it used to be `OK`.
+
 ## [v1.2.1] — 2026-12-28 — CNPJ do emitente / Issuer CNPJ
 
 ### 🇧🇷 PT-BR

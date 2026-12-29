@@ -325,6 +325,10 @@ def process_pdf(
             status = "REVISAR"
             mensagem = f"Data não identificada automaticamente. {mensagem}".strip()
 
+        if not numero_nota:
+            status = "REVISAR"
+            mensagem = f"Número da nota não encontrado; confira. {mensagem}".strip()
+
         if not ocr_confirmed:
             status = "REVISAR"
             mensagem = f"Nota lida da imagem, sem chave de acesso que confirme; confira tudo. {mensagem}"

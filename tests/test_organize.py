@@ -61,9 +61,17 @@ def test_failed_copy_leaves_nothing_behind(paths, monkeypatch):
 
 
 def test_unlabelled_date_needs_review(paths):
-    run(paths, a="Vencimento: 30/04/2024 30/05/2024", b="Emissão: 15/03/2024")
+    run(paths, a="Vencimento: 30/04/2024 30/05/2024", b="Emissão: 15/03/2024\nNota Fiscal Nº 4321")
     report = pd.read_excel(paths.excel_report).set_index("arquivo_original")
     assert report["status"]["a.pdf"] == "REVISAR"
+    assert report["status"]["b.pdf"] == "OK"
+
+
+def test_missing_number_needs_review(paths):
+    run(paths, a="Emissão: 15/03/2024", b="Emissão: 15/03/2024\nNota Fiscal Nº 4321")
+    report = pd.read_excel(paths.excel_report).set_index("arquivo_original")
+    assert report["status"]["a.pdf"] == "REVISAR"
+    assert "Número da nota não encontrado" in report["mensagem"]["a.pdf"]
     assert report["status"]["b.pdf"] == "OK"
 
 
