@@ -304,21 +304,48 @@ _ADDRESS_BEFORE_RE = re.compile(
     r"endere[cç]o|logradouro)\b(?!.*\b(?:nota|nf|danfe)\b)",
     re.IGNORECASE,
 )
+# "RPS Nº 5678": número de outro documento, citado na nota.
+_OTHER_DOCUMENT_BEFORE_RE = re.compile(
+    r"\b(?:rps|recibos?|pedidos?|contratos?|ordem|ordens)\b"
+    r"(?!.*\b(?:nota|nfs?-?e?|danfe)\b)",
+    re.IGNORECASE,
+)
+_NUMBER_TITLE_RE = re.compile(
+    r"n[uú]mero\s+da\s+nota(?:\s+fiscal)?(?:\s+eletr[oô]nica)?", re.IGNORECASE
+)
+_DATE_TITLE_RE = re.compile(
+    r"\b(?:data|hora|d[ae]|e|emiss[aã]o|compet[eê]ncia|vencimento)\b", re.IGNORECASE
+)
+_TIME_RE = r"(?<!\d)\d{1,2}:\d{2}(?::\d{2})?(?!\d)"
+# O primeiro título diz o que é o documento: um DACTE cita as notas da carga.
+_DOCUMENT_TITLE_RE = re.compile(
+    r"(?P<cte>\bDACTE\b|documento\s+auxiliar\s+do\s+conhecimento)|"
+    r"\bDANFE\b|documento\s+auxiliar\s+da\s+nota",
+    re.IGNORECASE,
+)
+
+
+def _is_cte(text: str) -> bool:
+    """Diz se o texto é de um conhecimento de transporte (DACTE)."""
+    title = _DOCUMENT_TITLE_RE.search(text)
+    return bool(title and title.group("cte"))
 
 
 def _valid_access_key(normalized: str) -> Optional[str]:
     """Primeira chave de acesso válida do texto (só os 44 dígitos).
 
-    Confere modelo (55 ou 65), mês, CNPJ do emitente e dígito verificador, para
-    não confundir a chave com código de barras de boleto.
+    Confere modelo, mês, CNPJ do emitente e dígito verificador, para não
+    confundir a chave com código de barras de boleto. Os modelos são 55 e 65; num
+    conhecimento de transporte, 57 e 67, porque as chaves 55 são das notas da carga.
     """
+    models = ("57", "67") if _is_cte(normalized) else ("55", "65")
     for match in _ACCESS_KEY_RE.finditer(normalized):
         key = re.sub(r"\D", "", match.group(0))
         weights = [2 + i % 8 for i in range(43)]
         rest = sum(int(d) * w for d, w in zip(reversed(key[:43]), weights)) % 11
         check = 0 if rest < 2 else 11 - rest
         if (
-            key[20:22] in ("55", "65")
+            key[20:22] in models
             and 1 <= int(key[4:6]) <= 12
             and _validate_cnpj_digits(key[6:20])
             and int(key[43]) == check
@@ -341,7 +368,8 @@ def extract_invoice_number(text: str) -> Optional[str]:
 
     Padrões priorizam termos típicos de DANFE/NF-e antes de cair em "número"
     genérico (que casaria com telefone, CEP etc.). Se houver chave de acesso e
-    o número impresso não combinar com ela, vale o da chave.
+    o número impresso não combinar com ela, vale o da chave. Conhecimento de
+    transporte sem a própria chave devolve ``None``: o "NF-e nº" impresso é da carga.
     """
     nfse_key = _nfse_key(text)
     if nfse_key:
@@ -349,14 +377,34 @@ def extract_invoice_number(text: str) -> Optional[str]:
 
     normalized = " ".join(text.split())
 
-    printed = _printed_invoice_number(normalized)
     from_key = _number_from_access_key(normalized)
+    if _is_cte(normalized):
+        return from_key
+
+    printed = _number_below_title(text) or _printed_invoice_number(normalized)
     if from_key and (
         not printed or re.sub(r"\D", "", printed).lstrip("0")
         != re.sub(r"\D", "", from_key).lstrip("0")
     ):
         return from_key
     return printed
+
+
+def _number_below_title(text: str) -> Optional[str]:
+    """Número na linha abaixo de "Número da Nota", com ou sem a data ao lado.
+
+    Só vale quando não há dúvida: fora datas, o cabeçalho não traz outro título e
+    a linha de baixo tem um único número.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    for header, below in zip(lines, lines[1:]):
+        others, found = _NUMBER_TITLE_RE.subn(" ", header)
+        if found != 1 or re.search(r"\w", _DATE_TITLE_RE.sub(" ", others)):
+            continue
+        value = re.sub(rf"{_ISOLATED_DATE_RE}|{_TIME_RE}", " ", below).strip()
+        if re.fullmatch(r"[0-9][0-9\.\-\/]{0,19}", value):
+            return value.strip(" .-/")
+    return None
 
 
 def _printed_invoice_number(normalized: str) -> Optional[str]:
@@ -373,17 +421,17 @@ def _printed_invoice_number(normalized: str) -> Optional[str]:
         match = re.search(pattern, normalized, flags=re.IGNORECASE)
         if match:
             value = match.group(1).strip(" .-/")
-            if value:
+            if value and not re.fullmatch(_DATE_RE, value):
                 return value
 
-    # Rótulo genérico: "nº" isolado (não o fim de "ano" nem a palavra "no") e
-    # fora de endereço.
+    # Rótulo genérico: "nº" isolado (não o fim de "ano" nem a palavra "no"), fora
+    # de endereço e que não seja o de um RPS, recibo, pedido, contrato ou ordem.
     for match in re.finditer(
         r"(?<!\w)(?:[nN]\.?[º°]\.?|N[oO]\.?|no\.)\s*[:\-]?\s*([0-9][0-9\.\-\/]{1,19})",
         normalized,
     ):
         before = normalized[max(0, match.start() - 60): match.start()]
-        if _ADDRESS_BEFORE_RE.search(before):
+        if _ADDRESS_BEFORE_RE.search(before) or _OTHER_DOCUMENT_BEFORE_RE.search(before):
             continue
         value = match.group(1).strip(" .-/")
         if value:

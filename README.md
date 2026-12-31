@@ -23,7 +23,8 @@ O script lê PDFs de notas fiscais, extrai texto com `pdfplumber`, identifica da
 - **Nada é sobrescrito**: se o nome de destino já for de outra nota, a nova recebe um sufixo (`-2`, `-3`...) e o relatório avisa.
 - Número da nota conferido com a chave de acesso (44 dígitos), quando ela aparece no texto.
 - Data sem rótulo de emissão é tratada como palpite: a nota é organizada, mas sai como `REVISAR`.
-- Nota sem número encontrado também sai como `REVISAR`.
+- Nota sem número encontrado também sai como `REVISAR`. O número de um RPS, recibo, pedido, contrato ou ordem citado na nota não é usado no lugar do dela.
+- Conhecimento de transporte (DACTE): número e CNPJ saem da chave do próprio documento, nunca da nota da carga; sem essa chave, `REVISAR`.
 - Organização em pastas por ano/mês.
 - Renomeação cronológica.
 - Relatório `.xlsx` por execução, com os anteriores preservados; **fallback automático** se o arquivo estiver aberto no Excel.
@@ -131,7 +132,8 @@ The script reads invoice PDFs, extracts text with `pdfplumber`, identifies the i
 - **Nothing is overwritten**: if the target name already belongs to another invoice, the new one gets a suffix (`-2`, `-3`...) and the report says so.
 - Invoice number checked against the 44-digit access key when it is present in the text.
 - A date without an issue-date label is treated as a guess: the invoice is filed, but flagged `REVISAR`.
-- An invoice whose number is not found is also flagged `REVISAR`.
+- An invoice whose number is not found is also flagged `REVISAR`. The number of an RPS, receipt, order or contract mentioned in the invoice is not used in its place.
+- Transport document (DACTE): number and CNPJ come from its own access key, never from the cargo invoice; without that key, `REVISAR`.
 - Year/month folder organization.
 - Chronological renaming.
 - One `.xlsx` report per run, with previous ones preserved; **automatic fallback** if the file is open in Excel.

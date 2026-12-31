@@ -11,9 +11,13 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ### 🇧🇷 PT-BR
 - **Corrigido**: numa tabela com vencimento ou competência ao lado da emissão, a data sai da coluna certa; na dúvida, a nota fica `REVISAR`. Antes a primeira data entrava como emissão, com `OK`.
+- **Corrigido**: o número do RPS (ou de recibo, pedido, contrato ou ordem) citado na nota não é mais tomado como número dela. O número na linha abaixo de "Número da Nota" passa a ser lido; na dúvida, `REVISAR`.
+- **Corrigido**: conhecimento de transporte (DACTE) saía com o número e o CNPJ da nota da carga, com `OK`. Agora valem os da chave do próprio documento; sem ela, `REVISAR`.
 
 ### 🇺🇸 English
 - **Fixed**: in a table with the due date or the accrual month beside the issue date, the date comes from the right column; in doubt, the invoice is flagged `REVISAR`. The first date used to be taken as the issue date, as `OK`.
+- **Fixed**: the number of an RPS (or receipt, order or contract) mentioned in the invoice is no longer taken as its number. The number on the line below "Número da Nota" is now read; in doubt, `REVISAR`.
+- **Fixed**: a transport document (DACTE) came out with the number and CNPJ of the cargo invoice, as `OK`. Those of its own access key are used now; without it, `REVISAR`.
 
 ## [v1.2.2] — 2026-12-29 — Nota sem número / Missing number
 

@@ -193,13 +193,51 @@ class TestExtractInvoiceNumber:
         assert extract_invoice_number("Número da nota Data de emissão") is None
         assert extract_invoice_number("Número da nota fiscal: 4321") == "4321"
 
+    def test_number_below_the_title(self):
+        rps = "\nRPS Nº 5678 Série A, emitido em 31/01/2024"
+        for table in (
+            "Número da Nota Data de Emissão\n00001234 01/02/2024",
+            "Número da Nota Data e Hora de Emissão\n00001234 01/02/2024 10:20:30",
+            "Data de Emissão Número da Nota\n01/02/2024 00001234",
+            "NÚMERO DA NOTA FISCAL\n00001234",
+        ):
+            assert extract_invoice_number(table + rps) == "00001234"
+
+    def test_unclear_table_is_not_a_guess(self):
+        rps = "\nRPS Nº 5678 Série A, emitido em 31/01/2024"
+        assert extract_invoice_number("Número da Nota Número do RPS\n5678" + rps) is None
+        assert extract_invoice_number("Número da Nota Série Data\n12 34 01/02/2024" + rps) is None
+        assert extract_invoice_number("Data de Emissão Número da Nota\n01/02/2024" + rps) is None
+
+    def test_number_of_another_document_is_not_the_invoice(self):
+        for other in ("RPS", "Recibo", "Pedido de compra", "Contrato", "Ordem de serviço"):
+            assert extract_invoice_number(f"Nota de serviço. {other} Nº 5678") is None
+        assert extract_invoice_number("RPS Nº 5678 convertido na NFS-e Nº 987") == "987"
+
     # Fictitious key: UF 42, 03/2024, CNPJ 11.222.333/0001-81, model 55, no. 123456
     KEY = "4224 0311 2223 3300 0181 5500 1000 1234 5610 0000 0010"
 
-    def _key(self):
-        body = self.KEY.replace(" ", "")[:43]
+    def _key(self, body=KEY):
+        body = body.replace(" ", "")[:43]
         rest = sum(int(d) * (2 + i % 8) for i, d in enumerate(reversed(body))) % 11
         return body + str(0 if rest < 2 else 11 - rest)
+
+    def test_transport_document_does_not_use_the_cargo_invoice(self):
+        # Fictitious carrier: CNPJ 11.444.777/0001-61, model 57, no. 77
+        own = self._key("4224 0311 4447 7700 0161 5700 1000 0000 7710 0000 001")
+        text = (
+            "DACTE Documento Auxiliar do Conhecimento de Transporte Eletrônico\n"
+            "TRANSPORTADORA FICTÍCIA LTDA CNPJ 11.444.777/0001-61\n{}"
+            f"DOCUMENTOS ORIGINÁRIOS\nNF-e Nº 123456 {self._key()}"
+        )
+        for order in (text.format(own + "\n"), text.format("") + "\n" + own):
+            assert extract_invoice_number(order) == "000.000.077"
+            assert extract_cnpj(order) == "11.444.777/0001-61"
+        assert extract_invoice_number(text.format("")) is None
+        assert extract_cnpj(text.format("")) == "11.444.777/0001-61"
+        # An invoice that mentions its transport document is still an invoice
+        invoice = f"DANFE NF-e Nº 123456 {self._key()} Ver DACTE {own}"
+        assert extract_invoice_number(invoice) == "123456"
 
     def test_access_key_beats_wrong_label(self):
         text = f"Pedido Nº 777 CHAVE DE ACESSO {self._key()}"
