@@ -7,6 +7,14 @@ Formato: [Keep a Changelog](https://keepachangelog.com/).
 
 ---
 
+## [Não lançado / Unreleased]
+
+### 🇧🇷 PT-BR
+- **Corrigido**: numa tabela com vencimento ou competência ao lado da emissão, a data sai da coluna certa; na dúvida, a nota fica `REVISAR`. Antes a primeira data entrava como emissão, com `OK`.
+
+### 🇺🇸 English
+- **Fixed**: in a table with the due date or the accrual month beside the issue date, the date comes from the right column; in doubt, the invoice is flagged `REVISAR`. The first date used to be taken as the issue date, as `OK`.
+
 ## [v1.2.2] — 2026-12-29 — Nota sem número / Missing number
 
 ### 🇧🇷 PT-BR

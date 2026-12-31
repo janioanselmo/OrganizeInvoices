@@ -126,6 +126,47 @@ def _date_below_header(text: str) -> Optional[datetime]:
     return None
 
 
+_DATE_COLUMN_RE = re.compile(
+    rf"(?P<issue>emiss[aã]o)|compet[eê]ncia|{_OTHER_DATE_LABEL_RE.pattern}", re.IGNORECASE
+)
+
+
+def _date_by_column(text: str) -> tuple[Optional[datetime], bool]:
+    """Data de emissão numa tabela com mais de um título de data, e se a tabela existe.
+
+    ``VENCIMENTO EMISSÃO`` sobre ``10/05/2024 12/04/2024``: a data certa é a da
+    mesma posição do título, e não a primeira. Os títulos podem estar numa linha
+    só, com as datas nela ou abaixo, ou um em cada linha. Com números diferentes
+    de títulos e de datas não há como saber: devolve ``(None, True)``.
+    """
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    labels: list[bool] = []
+    for index, line in enumerate(lines):
+        first = re.search(_ISOLATED_DATE_RE, line)
+        header = line[: first.start()] if first else line
+        found = [bool(match.group("issue")) for match in _DATE_COLUMN_RE.finditer(header)]
+        # Títulos um em cada linha: só linhas curtas, para não juntar frases.
+        labels = (labels if len(line.split()) <= 4 and not first else []) + found
+        if not found or True not in labels or len(labels) < 2:
+            labels = labels if found else []
+            continue
+
+        dates = re.findall(_ISOLATED_DATE_RE, line)
+        if len(dates) == 1:
+            labels = []
+            continue  # rótulo e data juntos: não é tabela
+        for below in lines[index + 1:]:
+            row = re.findall(_ISOLATED_DATE_RE, below)
+            if not row or len(dates) >= len(labels):
+                break
+            dates += row
+        if dates:
+            if len(dates) != len(labels) or labels.count(True) != 1:
+                return None, True
+            return parse_date(dates[labels.index(True)]), True
+    return None, False
+
+
 def extract_date_with_confidence(text: str) -> tuple[Optional[datetime], bool]:
     """Extrai a data de emissão e diz se ela veio de um rótulo de emissão.
 
@@ -150,16 +191,30 @@ def extract_date_with_confidence(text: str) -> tuple[Optional[datetime], bool]:
         rf"dt\.?\s*emiss[aã]o[:\s]*{_DATE_RE}",
         rf"data\s+da\s+emiss[aã]o[:\s]*{_DATE_RE}",
     ]
-    for pattern in priority_patterns:
-        match = re.search(pattern, normalized, flags=re.IGNORECASE)
-        if match:
-            parsed = parse_date(match.group(1))
-            if parsed:
+    # Rótulo e data na mesma linha, sem outro título de data esperando a sua.
+    for line in text.splitlines():
+        match = re.search(rf"emiss[aã]o[:\s]*{_DATE_RE}", line, flags=re.IGNORECASE)
+        parsed = parse_date(match.group(1)) if match else None
+        if parsed:
+            before = re.split(_DATE_RE, line[: match.start()])[-1]
+            if not _DATE_COLUMN_RE.search(before) or not re.search(_ISOLATED_DATE_RE, line[match.end():]):
                 return parsed, True
 
-    parsed = _date_below_header(text)
+    parsed, table = _date_by_column(text)
     if parsed:
         return parsed, True
+
+    if not table:
+        for pattern in priority_patterns:
+            match = re.search(pattern, normalized, flags=re.IGNORECASE)
+            if match:
+                parsed = parse_date(match.group(1))
+                if parsed:
+                    return parsed, True
+
+        parsed = _date_below_header(text)
+        if parsed:
+            return parsed, True
 
     bad_label = re.compile(
         r"(vencimento|pagamento|validade|impress[aã]o|recebimento)[:\s]*$",

@@ -96,9 +96,26 @@ class TestExtractDate:
         )
         assert extract_date_with_confidence(text) == (datetime(2024, 3, 15), True)
 
+    def test_date_of_the_right_column(self):
+        for text, day in (
+            ("VENCIMENTO EMISSÃO\n10/05/2024 12/04/2024", (2024, 4, 12)),
+            ("Competência Data de Emissão\n01/03/2024 15/04/2024", (2024, 4, 15)),
+            ("DATA DA EMISSÃO DATA DE SAÍDA\n15/03/2024 20/03/2024", (2024, 3, 15)),
+            ("Vencimento\nEmissão\n10/05/2024\n12/04/2024", (2024, 4, 12)),
+            ("VENCIMENTO EMISSÃO 10/05/2024 12/04/2024", (2024, 4, 12)),
+            ("Vencimento Emissão\n10/05/2024 12/04/2024\nData de emissão: 13/04/2024", (2024, 4, 13)),
+            ("Forma de pagamento: à vista Emissão: 15/03/2024", (2024, 3, 15)),
+            ("Data de emissão\n15/03/2024", (2024, 3, 15)),
+        ):
+            assert extract_date_with_confidence(text) == (datetime(*day), True), text
+
     def test_ambiguous_header_is_not_trusted(self):
-        text = "DATA DA EMISSÃO DATA DE SAÍDA\n15/03/2024 20/03/2024"
-        assert extract_date_with_confidence(text)[1] is False
+        for text in (
+            "DATA DA EMISSÃO DATA DE SAÍDA HORA DA SAÍDA\n15/03/2024 20/03/2024",
+            "VENCIMENTO EMISSÃO\n10/05/2024",
+            "VENCIMENTO EMISSÃO\n10/05/2024 12/04/2024 01/04/2024",
+        ):
+            assert extract_date_with_confidence(text)[1] is False, text
 
     def test_date_inside_longer_number_is_ignored(self):
         assert extract_date("Código 99915/03/20241") is None
